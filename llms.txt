@@ -1,0 +1,40 @@
+# STEREO Sync
+
+> A Windows desktop app that keeps a local folder two-way synced with Yandex.Disk.
+> Tauri 2 (Rust backend + system webview) wrapped around `rclone bisync`: OAuth via
+> PKCE, a background sync loop, tray, autostart, signed auto-updates, NSIS installer.
+> Yandex made desktop sync paid in June 2026; this does it for free over the official API.
+
+The interesting part is not the sync — `rclone` does that. It is the layer that makes an
+unreliable CLI behave like a product: stderr classified into named failure modes, each with
+its own recovery, and every one of them added after a real user hit it.
+
+## Start here
+
+- [README.md](README.md): the problem, the architecture, fourteen engineering notes each
+  tracing back to a specific bug, build instructions, roadmap, and the known limitations
+  stated plainly.
+- [AGENTS.md](AGENTS.md): the constraints that are not visible from the code — why the
+  crate must not be renamed, why the HTTP calls go through the system `curl`, what the
+  build needs.
+
+## Code
+
+- [src-tauri/src/lib.rs](src-tauri/src/lib.rs): the whole application — sync engine
+  (`sync_pair`, `do_sync`), rclone error taxonomy (`classify_error`, `friendly_err`),
+  OAuth PKCE login, token scrubber for logs, offline ed25519 entitlements, tray,
+  background loop with an overlap guard and failure backoff, 25 `#[tauri::command]`s.
+- [src-tauri/src/updater.rs](src-tauri/src/updater.rs): background update checks that
+  wait for the current sync to finish before installing.
+- [src-tauri/installer_hooks.nsh](src-tauri/installer_hooks.nsh): NSIS hooks that kill the
+  running app and its rclone child, because Windows will not overwrite locked files.
+- [src/main.js](src/main.js): the frontend — vanilla JS, no framework, no build step.
+- [src-tauri/tauri.conf.json](src-tauri/tauri.conf.json): app config, CSP, updater
+  endpoint and public key, bundle targets.
+
+## Build
+
+- [scripts/fetch-rclone.ps1](scripts/fetch-rclone.ps1): downloads `rclone.exe` — the 72 MB
+  binary is not vendored here. Run it once before anything else.
+- No configuration file and no environment variables exist: the client id is public by
+  design (PKCE has no client secret) and the user's token arrives at runtime.
