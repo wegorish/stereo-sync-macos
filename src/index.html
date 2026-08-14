@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>STEREO Sync</title>
+    <script type="module" src="/main.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="hrow">
+        <div class="brand">
+          <img class="logo" src="/assets/logo.png" alt="STEREO Sync" />
+          <div class="brandtext">
+            <div class="title">STEREO Sync</div>
+          </div>
+        </div>
+        <div class="key-row" id="hdr-key" style="display:none">
+          <span class="kr-key">🔑 <span id="kr-text">токен</span></span>
+          <button id="btn-key" class="link">сменить</button>
+        </div>
+        <span id="hdr-badge" class="badge off"><span class="d"></span>загрузка…</span>
+      </div>
+      <div class="acct-row" id="hdr-acct" style="display:none">
+        <div class="ci">☁</div>
+        <div class="ainfo">
+          <div class="aname" id="acct-name">Яндекс.Диск</div>
+          <div class="aquota muted" id="acct-quota">подключён</div>
+          <div class="qbar"><i id="acct-bar" style="width:0%"></i></div>
+        </div>
+        <button id="btn-logout" class="out">выйти</button>
+      </div>
+    </header>
+
+    <!-- Загрузка -->
+    <section id="view-loading" class="view">
+      <p class="muted center pad">Загрузка…</p>
+    </section>
+
+    <!-- 1. Вход -->
+    <section id="view-login" class="view hidden">
+      <div class="sec">🔑 Вход в Яндекс</div>
+      <div class="pane">
+        <p class="lead">Войдите в Яндекс, чтобы вернуть бесплатную синхронизацию папки с облаком.</p>
+        <button id="btn-login" class="btn">Войти в Яндекс</button>
+        <p class="muted small">В браузере разрешите все запрошенные права (все галочки ✓)</p>
+        <p id="login-hint" class="muted small hidden">Открылся браузер — подтвердите доступ к Диску. Окно ждёт…</p>
+        <p id="login-err" class="err hidden"></p>
+      </div>
+    </section>
+
+    <!-- 2. Выбор папки -->
+    <section id="view-folder" class="view hidden">
+      <div class="sec">📁 Папка синхронизации</div>
+      <div class="pane">
+        <p class="ok small">✓ Вход в Яндекс выполнен</p>
+        <p class="lead">Выберите папку на компьютере для синхронизации с Яндекс.Диском.</p>
+        <button id="btn-folder" class="btn">Выбрать папку</button>
+        <p id="folder-err" class="err hidden"></p>
+      </div>
+    </section>
+
+    <!-- 3. Рабочая панель -->
+    <section id="view-main" class="view hidden">
+      <!-- Баннер: протух токен Яндекса -> явный призыв войти заново (иначе синк молча падает в фоне). -->
+      <div id="reauth-banner" class="reauth-banner hidden">
+        <span class="rb-txt">🔑 Доступ к Яндекс.Диску истёк. Войдите заново — и синхронизация продолжится сама.</span>
+        <button id="btn-reauth" class="btn">Войти в Яндекс заново</button>
+      </div>
+      <!-- Баннер: идёт первая полная синхронизация всего Диска — долго, не пугаться и не закрывать. -->
+      <div id="fullsync-banner" class="info-banner hidden">
+        ⏳ Идёт первая полная синхронизация всего Диска. Это может занять время — файлы качаются папка за папкой. Можно свернуть окно в трей, синк продолжится в фоне.
+      </div>
+      <div id="card-label-folder" class="sec">📁 Папки синхронизации</div>
+      <div id="folders-list"></div>
+      <button id="btn-add-folder" class="add-folder">➕ Добавить папку</button>
+
+      <!-- «Весь Диск» — сразу под «Добавить папку» (обе про «что синкать», обе Pro) -->
+      <div id="wd-section">
+        <button id="btn-whole-disk" class="btn-dashed">
+          <span class="btn-dashed-icon">💿</span>
+          <span class="btn-dashed-txt">
+            <span class="btn-dashed-title">Синхронизировать весь Яндекс.Диск</span>
+          </span>
+          <span class="btn-dashed-arrow">›</span>
+        </button>
+      </div>
+
+      <p id="m-links" class="warnbox hidden"></p>
+
+      <div class="wrap">
+        <button id="btn-sync" class="btn">Синхронизировать сейчас</button>
+      </div>
+
+      <div class="toggles">
+        <label class="toggle">
+          <span class="switch"><input type="checkbox" id="t-pause" /><span class="slider"></span></span>
+          <span>Пауза автосинка</span>
+        </label>
+        <label class="toggle">
+          <span class="switch"><input type="checkbox" id="t-autostart" /><span class="slider"></span></span>
+          <span>Запускать при старте Windows</span>
+        </label>
+        <label class="toggle">
+          <span class="switch"><input type="checkbox" id="t-follow-links" /><span class="slider"></span></span>
+          <span>Следовать по ссылкам (симлинки)<span id="fl-info" class="warn-ico" title="Это рискованно — прочитать про симлинки">⚠</span></span>
+        </label>
+        <div id="trash-row" class="trash-row hidden">
+          <span class="trash-lbl">🗑 Корзина симлинков<span id="trash-size" class="muted small"></span></span>
+          <span class="trash-acts">
+            <button id="btn-open-trash" class="link">Открыть</button>
+            <button id="btn-clear-trash" class="link">Очистить</button>
+          </span>
+        </div>
+      </div>
+
+      <div class="support-row">
+        <button id="btn-support" class="btn ghost">✈ Написать в поддержку</button>
+      </div>
+      <p id="diag-msg" class="muted small diag-msg hidden"></p>
+    </section>
+
+    <footer>
+      <button id="foot-brand" class="foot-brand" title="Открыть stereosam.ru">STEREO AI<span class="bdot">.</span></button>
+      <span id="tier-chip" class="tier-chip" title="Тариф"></span>
+      <span class="foot-right">
+        <span id="upd-text" class="muted small"></span>
+        <button id="btn-update" class="update-btn hidden"></button>
+        <button id="btn-checkupd" class="link">проверить обновления</button>
+        <span id="app-version" class="version"></span>
+      </span>
+    </footer>
+
+    <!-- Диалог «2-я папка за подписку на канал» -->
+    <div id="channel-overlay" class="wd-overlay hidden">
+      <div class="wd-dialog">
+        <div class="wd-dialog-title center">🎁 Вторая папка — бесплатно</div>
+        <p class="wd-dialog-body center">Подпишись на @i_stereo_ai — откроется 2-я папка.</p>
+        <button id="btn-sub-channel" class="btn">📡 Подписаться на канал</button>
+        <p class="keyhint">Уже подписан? <button id="btn-ch-key" class="link">→ ввести ключ</button></p>
+        <button id="btn-ch-close" class="link center">Закрыть</button>
+      </div>
+    </div>
+
+    <!-- Диалог тарифа (сравнение Free / Подписка / Pro) -->
+    <div id="tariff-overlay" class="wd-overlay hidden">
+      <div class="wd-dialog">
+        <div class="wd-dialog-title center">Тарифы STEREO Sync</div>
+        <div class="ttl3">
+          <div class="trow thead"><div>Возможности</div><div class="num">Free</div><div class="num c-sub">Подписка</div><div class="num c-pro">★ Pro</div></div>
+          <div class="trow"><div>Папок сразу</div><div class="num">1</div><div class="num">2</div><div class="num c-pro">∞</div></div>
+          <div class="trow"><div>Симлинки</div><div class="dash">—</div><div class="chk">✓</div><div class="chk c-pro">✓</div></div>
+          <div class="trow"><div>Весь Диск</div><div class="dash">—</div><div class="dash">—</div><div class="chk c-pro">✓</div></div>
+          <div class="trow"><div>Файл в облаке</div><div class="num">5 мин</div><div class="num">3 мин</div><div class="num c-pro">1 сек</div></div>
+          <div class="trow price"><div>Цена</div><div class="num">0 ₽</div><div class="num">0 ₽</div><div class="num c-pro">290 ₽<span class="sub">разово</span></div></div>
+        </div>
+        <div class="tbtns">
+          <button id="btn-subscribe" class="btn subbtn">Подписаться</button>
+          <button id="btn-buy" class="btn">Купить Pro</button>
+        </div>
+        <p class="keyhint">Уже есть ключ? <button id="btn-open-key" class="link">→ ввести</button></p>
+        <button id="btn-tariff-close" class="link center">Закрыть</button>
+      </div>
+    </div>
+
+    <!-- Диалог «Ключ» (ввод токена — минимум) -->
+    <div id="key-overlay" class="wd-overlay hidden">
+      <div class="wd-dialog">
+        <div class="wd-dialog-title center">🔑 Ключ</div>
+        <p id="kd-current" class="keyhint center hidden">Текущий ключ: <b id="kd-cur-val"></b></p>
+        <button id="btn-kd-reset" class="link center hidden">✖ Отвязать</button>
+        <button id="btn-kd-bind" class="btn">🔗 Связать с Telegram</button>
+        <p id="kd-wait" class="keyhint center hidden">Открыли бота — нажмите там «Старт». Ждём привязку…</p>
+        <button id="btn-kd-manual" class="link center">ввести ключ вручную</button>
+        <div id="kd-manual" class="hidden">
+          <div class="keyrow">
+            <input id="kd-input" spellcheck="false" placeholder="вставь токен…" />
+            <button id="btn-kd-apply" class="btn ghost">Применить</button>
+          </div>
+          <button id="btn-kd-get" class="link center">📲 Получить ключ в боте</button>
+        </div>
+        <p id="kd-err" class="err hidden center"></p>
+        <button id="btn-kd-close" class="link center">Закрыть</button>
+      </div>
+    </div>
+
+    <!-- Founder-баннер для «старичков» (ранние = Pro за подписку) -->
+    <div id="founder-overlay" class="wd-overlay hidden">
+      <div class="wd-dialog founder">
+        <div class="founder-crown">🎉</div>
+        <div class="wd-dialog-title center">Ты с нами с самого начала</div>
+        <p class="wd-dialog-body center">Спасибо, что поставил STEREO Sync на старте — за раннюю поддержку держи Pro.</p>
+        <div class="founder-feats">
+          <div><span class="fk">✓</span> Папки без лимита</div>
+          <div><span class="fk">✓</span> Синхронизация всего Диска</div>
+          <div><span class="fk">✓</span> Файлы в облаке за секунду</div>
+          <div><span class="fk">✓</span> Следование по симлинкам</div>
+        </div>
+        <p class="wd-dialog-body center">Обычно это Pro — <s>290 ₽</s>. Тебе — бесплатно, за подписку на канал <b>STEREO AI</b>.</p>
+        <button id="btn-founder-sub" class="btn">🎁 Забрать Pro за подписку</button>
+        <button id="btn-founder-buy" class="btn subbtn">Купить Pro за 290 ₽ — без подписки</button>
+        <button id="btn-founder-later" class="link center">Может позже</button>
+      </div>
+    </div>
+
+    <!-- Диалог «Весь Диск» (оверлей поверх всего) -->
+    <div id="wd-overlay" class="wd-overlay hidden">
+      <div class="wd-dialog">
+        <div class="wd-dialog-title">💿 Синхронизировать весь Диск?</div>
+        <p class="wd-dialog-body">Всё содержимое вашего Яндекс.Диска будет скачано в выбранную папку на ПК. Первый синк может занять несколько часов — не закрывайте приложение.</p>
+        <div class="wd-stat-row">
+          <span class="wd-stat-label">На Яндекс.Диске:</span>
+          <span id="wd-size-val" class="wd-stat-val">Подсчёт…</span>
+        </div>
+        <div id="wd-drives" class="wd-drives"></div>
+        <div class="wd-btns">
+          <button id="btn-wd-cancel" class="btn ghost">Отмена</button>
+          <button id="btn-wd-confirm" class="btn">Выбрать папку и начать</button>
+        </div>
+        <p id="wd-err" class="err hidden"></p>
+      </div>
+    </div>
+  </body>
+</html>
