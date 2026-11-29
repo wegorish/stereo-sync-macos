@@ -66,6 +66,8 @@ struct Settings {
     #[serde(default)]
     token: String, // стабильный токен человека (из бота); по нему сервер отдаёт права
     #[serde(default)]
+    telegram_linked: bool,
+    #[serde(default)]
     lic_cache: String, // закэшированная подписанная лицензия (payload b64url)
     #[serde(default)]
     lic_sig: String, // подпись кэша
@@ -95,7 +97,7 @@ struct AppState {
     syncing: Mutex<bool>,
     shutdown: AtomicBool, // выставляется при выходе: фоновый поток должен остановиться
     links_warn: Mutex<String>, // предупреждение о ссылках в выбранной папке ("" = нет)
-    cloud: Mutex<(u64, u64)>,  // (used, total) байт облака — кэш rclone about (0,0 = неизвестно)
+    cloud: Mutex<CloudProfile>,
     folder_status: Mutex<Vec<SyncStatus>>, // статус по каждой папке (выровнен по settings.folders)
     last_ev: Mutex<(String, String)>, // (action, msg) последнего sync-события — дедуп, чтобы не флудить
     last_heartbeat: Mutex<String>, // дата последнего суточного heartbeat (YYYY-MM-DD) — DAU без недосчёта
@@ -115,15 +117,18 @@ struct AppView {
     sync_mode: String,
     links_warn: String,
     version: String,
-    cloud_name: String, // "Яндекс.Диск" (задел под мультиоблако)
+    cloud_display_name: String,
+    cloud_login: String,
     cloud_used: String, // человекочитаемо, "" = неизвестно
     cloud_total: String,
+    cloud_free: String,
     cloud_pct: u8,      // заполненность 0..100 для мини-бара
     folders: Vec<FolderView>, // список синкаемых папок + статус каждой
     pro: bool,           // доступны Pro-фичи
     plan: String,        // "free" | "channel" | "pro" | "ultimate"
     max_folders: u32,    // лимит папок текущего тарифа
     has_token: bool,     // введён ли токен
+    telegram_linked: bool,
     token_tail: String,  // последние 4 символа токена для маски «●●●2457» ("" если нет)
     telemetry_off: bool, // opt-out анонимной аналитики
     follow_links: bool,  // следовать по симлинкам (Pro)
@@ -177,21 +182,22 @@ fn log_file(app: &AppHandle) -> PathBuf {
     logs_dir(app).join("sync.log")
 }
 
-// rclone.exe: в проде — bundled-ресурс; в dev — из исходников; иначе PATH.
+// В сборке rclone поставляется как ресурс приложения.
 fn rclone_bin(app: &AppHandle) -> PathBuf {
+    let name = if cfg!(windows) { "rclone.exe" } else { "rclone" };
     if let Ok(dir) = app.path().resource_dir() {
-        let p = dir.join("binaries").join("rclone.exe");
+        let p = dir.join("binaries").join(name);
         if p.exists() {
             return p;
         }
-        let p2 = dir.join("rclone.exe");
+        let p2 = dir.join(name);
         if p2.exists() {
             return p2;
         }
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            let p = parent.join("rclone.exe");
+            let p = parent.join(name);
             if p.exists() {
                 return p;
             }
@@ -199,11 +205,11 @@ fn rclone_bin(app: &AppHandle) -> PathBuf {
     }
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("binaries")
-        .join("rclone.exe");
+        .join(name);
     if dev.exists() {
         return dev;
     }
-    PathBuf::from("rclone.exe")
+    PathBuf::from(name)
 }
 
 fn now_str() -> String {
@@ -569,6 +575,12 @@ fn scan_links_bg(app: &AppHandle) {
 // HTTPS POST формы через СИСТЕМНЫЙ curl (Schannel/OS TLS). ureq не годится:
 // Яндекс на его rustls-отпечаток отдаёт HTML-страницу ошибки вместо JSON.
 // curl же отдаёт чистый JSON — и напрямую, и при включённом VPN (проверено).
+#[cfg(target_os = "macos")]
+fn curl_bin() -> String {
+    "/usr/bin/curl".to_string()
+}
+
+#[cfg(not(target_os = "macos"))]
 fn curl_bin() -> String {
     if let Ok(root) = std::env::var("SystemRoot") {
         let p = format!(r"{root}\System32\curl.exe");
@@ -623,8 +635,14 @@ fn run_rclone(app: &AppHandle, args: &[String]) -> Result<std::process::Output, 
     let conf = rclone_conf(app);
     let mut cmd = Command::new(&bin);
     cmd.arg("--config").arg(&conf);
-    for a in args {
-        cmd.arg(a);
+    cmd.args(args);
+    #[cfg(target_os = "macos")]
+    {
+        let cache = config_dir(app).join("rclone-cache");
+        cmd.arg("--cache-dir").arg(&cache);
+        if args.first().is_some_and(|arg| arg == "bisync") {
+            cmd.arg("--workdir").arg(cache.join("bisync"));
+        }
     }
     #[cfg(windows)]
     {
@@ -637,6 +655,7 @@ fn run_rclone(app: &AppHandle, args: &[String]) -> Result<std::process::Output, 
 
 // Рабочая папка bisync (где rclone держит листинги-базис и лок-файл .lck). По
 // умолчанию = %LOCALAPPDATA%\rclone\bisync (cache-dir мы не переопределяем).
+#[cfg(windows)]
 fn bisync_workdir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("rclone").join("bisync"))
 }
@@ -646,6 +665,7 @@ fn bisync_workdir() -> Option<PathBuf> {
 // трогаем (их потеря = лишний деструктивный --resync). Если живой процесс ещё
 // держит файл, Windows не даст его удалить — remove_file просто вернёт ошибку,
 // порчи нет. Возвращает, сколько замков снято.
+#[cfg(windows)]
 fn clear_stale_locks(app: &AppHandle) -> usize {
     let remote_path = {
         app.state::<AppState>()
@@ -683,7 +703,7 @@ fn clear_stale_locks(app: &AppHandle) -> usize {
 // приложения mid-синк и держит замок). Бьём ТОЛЬКО свой процесс — по сегменту
 // пути конфига (identifier ru.stereosam.disksync) в командной строке; чужой
 // rclone пользователя не трогаем. Best-effort, тихо.
-#[allow(unused_variables)]
+#[cfg(windows)]
 fn kill_orphan_rclone(app: &AppHandle) {
     #[cfg(windows)]
     {
@@ -996,6 +1016,13 @@ fn sync_pair(app: &AppHandle, idx: usize) -> SyncStatus {
         return SyncStatus { ok: false, message: "Папка не выбрана".into(), time: now_str() };
     }
 
+    #[cfg(target_os = "macos")]
+    if !Path::new(&local).is_dir() {
+        let message = format!("Локальная папка недоступна: {local}");
+        append_log(app, &message);
+        return SyncStatus { ok: false, message, time: now_str() };
+    }
+
     // «Архив» (upload_only): только заливаем ПК→облако, НИЧЕГО не удаляем в облаке.
     // Удаление/перемещение файла на ПК не трогает облако — юзер освобождает место на диске (24-87).
     if upload_only {
@@ -1119,6 +1146,13 @@ fn sync_pair(app: &AppHandle, idx: usize) -> SyncStatus {
     let safety_abort = stderr.contains("all files were changed")
         || stderr.contains("all files were deleted")
         || stderr.contains("Safety abort");
+    #[cfg(target_os = "macos")]
+    if safety_abort {
+        let message = "Синхронизация остановлена из-за массового изменения файлов.";
+        append_log(app, message);
+        return SyncStatus { ok: false, message: message.into(), time: now_str() };
+    }
+    #[cfg(not(target_os = "macos"))]
     if safety_abort {
         append_log(app, &format!("bisync: SAFETY_ABORT, exit={} -> повтор с --force", out.status.code().unwrap_or(-1)));
         let mut fargs = args.clone();
@@ -1146,6 +1180,13 @@ fn sync_pair(app: &AppHandle, idx: usize) -> SyncStatus {
     }
 
     // Занят/протух замок -> снять наш осиротевший rclone + .lck, повтор 1 раз.
+    #[cfg(target_os = "macos")]
+    if classify_error(&stderr) == "LOCK" {
+        let message = "Предыдущая синхронизация ещё держит блокировку. Повторите позже.";
+        append_log(app, message);
+        return SyncStatus { ok: false, message: message.into(), time: now_str() };
+    }
+    #[cfg(windows)]
     if classify_error(&stderr) == "LOCK" {
         append_log(app, &format!("bisync LOCK, exit={} -> очистка замка и повтор", out.status.code().unwrap_or(-1)));
         kill_orphan_rclone(app);
@@ -1280,22 +1321,95 @@ fn do_sync(app: &AppHandle) -> SyncStatus {
     result
 }
 
-// Обновить кэш квоты облака (used/total) через `rclone about --json`. Зовём при
-// старте и после синка — НЕ на каждый app_view (иначе тормоза/лишние запросы).
+#[derive(Clone, Default, Deserialize)]
+struct CloudProfile {
+    #[serde(rename = "used_space")]
+    used: Option<u64>,
+    #[serde(rename = "total_space")]
+    total: Option<u64>,
+    #[serde(default)]
+    user: CloudUser,
+}
+
+#[derive(Clone, Default, Deserialize)]
+struct CloudUser {
+    display_name: Option<String>,
+    login: Option<String>,
+}
+
+fn yandex_access_token(config: &str) -> Option<String> {
+    let section = config.lines()
+        .skip_while(|line| line.trim() != "[ydisk]")
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.trim(), value.trim()));
+    if !section.clone().any(|(key, value)| key == "type" && value == "yandex") {
+        return None;
+    }
+    let value = section.filter_map(|(key, value)| (key == "token").then_some(value)).next()?;
+    let json: serde_json::Value = serde_json::from_str(value).ok()?;
+    let token = json.get("access_token")?.as_str()?;
+    if token.is_empty() || token.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    Some(token.to_owned())
+}
+
+fn yandex_profile(token: &str) -> Option<CloudProfile> {
+    use std::process::Stdio;
+
+    let mut cmd = Command::new(curl_bin());
+    cmd.args([
+        "-fsS", "--max-time", "8", "--header", "@-",
+        "https://cloud-api.yandex.net/v1/disk/?fields=used_space,total_space,user.display_name,user.login",
+    ]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().ok()?;
+    // Передаём токен через stdin, чтобы его не было в аргументах процесса.
+    let sent = writeln!(child.stdin.take()?, "Authorization: OAuth {token}").is_ok();
+    let out = child.wait_with_output().ok()?;
+    if !sent || !out.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+// Сеть используется при входе, старте и после синхронизации, вне app_view.
 fn refresh_cloud(app: &AppHandle) {
     if !is_authed(app) {
         return;
     }
-    let out = match run_rclone(app, &["about".to_string(), format!("{REMOTE_NAME}:"), "--json".to_string()]) {
-        Ok(o) if o.status.success() => o,
-        _ => return,
-    };
-    let body = String::from_utf8_lossy(&out.stdout);
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
-        let used = v.get("used").and_then(|x| x.as_u64()).unwrap_or(0);
-        let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
-        *app.state::<AppState>().cloud.lock().unwrap_or_else(|e| e.into_inner()) = (used, total);
+    let config_path = rclone_conf(app);
+    let Ok(config) = fs::read_to_string(&config_path) else { return };
+    let token = yandex_access_token(&config);
+    let profile = token.as_deref().and_then(yandex_profile).or_else(|| {
+        let out = run_rclone(app, &["about".into(), format!("{REMOTE_NAME}:"), "--json".into()]).ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+        Some(CloudProfile {
+            used: v.get("used").and_then(|x| x.as_u64()),
+            total: v.get("total").and_then(|x| x.as_u64()),
+            user: CloudUser::default(),
+        })
+    });
+    let Some(mut profile) = profile else { return };
+    let state = app.state::<AppState>();
+    let mut cached = state.cloud.lock().unwrap_or_else(|e| e.into_inner());
+    // Старый запрос не должен заполнить профиль после выхода или смены аккаунта.
+    if !fs::read_to_string(&config_path).is_ok_and(|current| current == config) {
+        return;
     }
+    if profile.user.login.is_none() && profile.user.display_name.is_none() {
+        profile.user = cached.user.clone();
+    }
+    *cached = profile;
 }
 
 // ---------- команды ----------
@@ -1313,12 +1427,11 @@ fn app_view(app: AppHandle) -> AppView {
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     let lic = current_entitlement(&app);
-    let (used, total) = *state.cloud.lock().unwrap_or_else(|e| e.into_inner());
-    let cloud_pct = if total > 0 {
+    let cloud = state.cloud.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let quota = cloud.used.zip(cloud.total);
+    let cloud_pct = quota.filter(|&(_, total)| total > 0).map_or(0, |(used, total)| {
         ((used as f64 / total as f64) * 100.0).round().clamp(0.0, 100.0) as u8
-    } else {
-        0
-    };
+    });
     // Список папок + статус каждой (по индексу из folder_status).
     let fstatus = state.folder_status.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let folders: Vec<FolderView> = s
@@ -1357,16 +1470,19 @@ fn app_view(app: AppHandle) -> AppView {
         sync_mode: s.sync_mode,
         links_warn,
         version: env!("CARGO_PKG_VERSION").to_string(),
-        cloud_name: "Яндекс.Диск".to_string(),
-        cloud_used: if used > 0 { bytes_to_human(used) } else { String::new() },
-        cloud_total: if total > 0 { bytes_to_human(total) } else { String::new() },
+        cloud_display_name: cloud.user.display_name.unwrap_or_default(),
+        cloud_login: cloud.user.login.unwrap_or_default(),
+        cloud_used: cloud.used.map(bytes_to_human).unwrap_or_default(),
+        cloud_total: quota.map(|(_, total)| bytes_to_human(total)).unwrap_or_default(),
+        cloud_free: quota.map(|(used, total)| bytes_to_human(total.saturating_sub(used))).unwrap_or_default(),
         cloud_pct,
         folders,
         pro: lic.as_ref().map(|l| l.pro).unwrap_or(false),
         plan: lic.as_ref().map(|l| l.plan.clone()).unwrap_or_else(|| "free".to_string()),
         max_folders: lic.as_ref().map(|l| l.max_folders).unwrap_or(1),
         has_token: !s.token.is_empty(),
-        token_tail: if s.token.len() >= 4 { s.token[s.token.len() - 4..].to_string() } else { s.token.clone() },
+        telegram_linked: s.telegram_linked && !s.token.is_empty(),
+        token_tail: s.token.chars().skip(s.token.chars().count().saturating_sub(4)).collect(),
         telemetry_off: s.telemetry_off,
         follow_links: s.follow_links,
         show_founder: show_founder_flag,
@@ -1408,11 +1524,19 @@ fn query_param(request_line: &str, key: &str) -> Option<String> {
 
 // Дождаться редиректа Яндекса с ?code= на loopback. Шум (favicon) пропускаем.
 fn wait_for_code(listener: &TcpListener) -> Result<String, String> {
-    for stream in listener.incoming() {
-        let mut stream = match stream {
-            Ok(s) => s,
-            Err(_) => continue,
+    listener.set_nonblocking(true).map_err(|error| error.to_string())?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    while std::time::Instant::now() < deadline {
+        let mut stream = match listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            Err(error) => return Err(error.to_string()),
         };
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
         let mut buf = [0u8; 4096];
         let n = stream.read(&mut buf).unwrap_or(0);
         let first = String::from_utf8_lossy(&buf[..n]);
@@ -1426,7 +1550,7 @@ fn wait_for_code(listener: &TcpListener) -> Result<String, String> {
         }
         let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
     }
-    Err("вход не завершён".into())
+    Err("Время ожидания входа истекло. Попробуйте ещё раз.".into())
 }
 
 // Записать токен в rclone.conf (формат бэкенда yandex). token_type ПРИНУДИТЕЛЬНО
@@ -1451,13 +1575,35 @@ fn write_rclone_token(
         "[{REMOTE_NAME}]\ntype = yandex\ntoken = {}\n",
         serde_json::to_string(&token).map_err(|e| e.to_string())?
     );
-    fs::write(rclone_conf(app), conf).map_err(|e| format!("запись rclone.conf: {e}"))
+    let path = rclone_conf(app);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let temp = path.with_file_name(format!("rclone.conf.{}.tmp", new_device_id()));
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
+            .open(&temp).map_err(|e| format!("запись rclone.conf: {e}"))?;
+        let result = file.write_all(conf.as_bytes())
+            .and_then(|_| file.sync_all())
+            .and_then(|_| fs::rename(&temp, &path));
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        result.map_err(|e| format!("запись rclone.conf: {e}"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    fs::write(path, conf).map_err(|e| format!("запись rclone.conf: {e}"))
 }
 
 // OAuth-вход по PKCE: открываем браузер, ловим code на loopback, меняем на токен
 // БЕЗ секрета, пишем токен в rclone.conf (rclone сам OAuth больше не делает).
 #[tauri::command]
-fn login(app: AppHandle) -> Result<(), String> {
+async fn login(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || login_blocking(app))
+        .await.map_err(|e| e.to_string())?
+}
+
+fn login_blocking(app: AppHandle) -> Result<(), String> {
     let r = login_impl(&app);
     match &r {
         Ok(_) => send_ev(&app, "login_succeeded", serde_json::json!({})),
@@ -1524,8 +1670,15 @@ fn login_impl(app: &AppHandle) -> Result<(), String> {
     let expires_in = tok.get("expires_in").and_then(|v| v.as_i64()).unwrap_or(0);
     let refresh = tok.get("refresh_token").and_then(|v| v.as_str());
 
-    write_rclone_token(app, access, refresh, expires_in)?;
+    {
+        let state = app.state::<AppState>();
+        let mut cached = state.cloud.lock().unwrap_or_else(|e| e.into_inner());
+        write_rclone_token(app, access, refresh, expires_in)?;
+        *cached = CloudProfile::default();
+    }
     if is_authed(app) {
+        let app = app.clone();
+        std::thread::spawn(move || refresh_cloud(&app));
         Ok(())
     } else {
         Err("токен записан, но конфиг не подтвердился".into())
@@ -1660,8 +1813,9 @@ fn remove_folder(app: AppHandle, idx: usize) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn sync_now(app: AppHandle) -> SyncStatus {
-    do_sync(&app)
+async fn sync_now(app: AppHandle) -> Result<SyncStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || do_sync(&app))
+        .await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1871,6 +2025,9 @@ fn set_token(app: AppHandle, token: String) -> Result<String, String> {
     {
         let state = app.state::<AppState>();
         let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+        if s.token != token.trim() {
+            s.telegram_linked = false;
+        }
         s.token = token.trim().to_string();
         // сбросить кэш — заставить перезабрать права под новый токен
         s.lic_cache.clear();
@@ -1895,6 +2052,7 @@ fn clear_token(app: AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
     s.token.clear();
+    s.telegram_linked = false;
     s.lic_cache.clear();
     s.lic_sig.clear();
     s.lic_at = 0;
@@ -1909,7 +2067,7 @@ fn logout(app: AppHandle) {
     let _ = fs::remove_file(rclone_conf(&app));
     let state = app.state::<AppState>();
     *state.last.lock().unwrap_or_else(|e| e.into_inner()) = SyncStatus::default();
-    *state.cloud.lock().unwrap_or_else(|e| e.into_inner()) = (0, 0);
+    *state.cloud.lock().unwrap_or_else(|e| e.into_inner()) = CloudProfile::default();
 }
 
 // ---------- проверка обновлений (лёгкая, без авто-установки) ----------
@@ -2020,6 +2178,7 @@ fn bind_telegram(app: AppHandle, early: bool) -> Result<(), String> {
                     let state = h.state::<AppState>();
                     let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
                     s.token = tok;
+                    s.telegram_linked = true;
                     s.lic_cache.clear();
                     s.lic_sig.clear();
                     s.lic_at = 0;
@@ -2091,8 +2250,10 @@ fn bytes_to_human(bytes: u64) -> String {
         format!("{:.1} ГБ", bytes as f64 / 1_073_741_824.0)
     } else if bytes >= 1_048_576 {
         format!("{:.0} МБ", bytes as f64 / 1_048_576.0)
-    } else {
+    } else if bytes >= 1024 {
         format!("{} КБ", bytes / 1024)
+    } else {
+        format!("{bytes} Б")
     }
 }
 
@@ -2145,6 +2306,23 @@ fn whole_disk_info(app: AppHandle) -> Result<WholeDiskInfo, String> {
         .map_err(|_| "нечитаемый ответ rclone about".to_string())?;
     let used = v.get("used").and_then(|x| x.as_u64()).unwrap_or(0);
     let mut drives = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        let volumes = fs::read_dir("/Volumes").into_iter().flatten().flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path());
+        for path in std::iter::once(PathBuf::from("/")).chain(volumes) {
+            if let Ok(free) = fs2::available_space(&path) {
+                drives.push(DriveInfo {
+                    name: path.file_name().map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "Системный диск".into()),
+                    free: bytes_to_human(free),
+                    fits: free >= used,
+                });
+            }
+        }
+    }
+    #[cfg(windows)]
     for c in b'C'..=b'Z' {
         let root = format!("{}:\\", c as char);
         if Path::new(&root).exists() {
@@ -2193,18 +2371,20 @@ fn new_device_id() -> String {
     buf.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
+const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
 fn send_ping(app: &AppHandle) {
-    let (mode, id) = {
+    let (mode, id, off) = {
         let s = app.state::<AppState>().settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        (s.sync_mode.clone(), s.device_id.clone())
+        (s.sync_mode.clone(), s.device_id.clone(), s.telemetry_off)
     };
-    if id.is_empty() { return; }
+    if off || id.is_empty() { return; }
     let url = format!(
         "https://disksync.stereosam.ru/ping?v={}&mode={}&id={}",
         env!("CARGO_PKG_VERSION"), mode, id
     );
     let mut cmd = Command::new(curl_bin());
-    cmd.args(["-s", "-m", "15", "-o", "NUL", &url]);
+    cmd.args(["-s", "-m", "15", "-o", NULL_DEVICE, &url]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -2237,7 +2417,7 @@ fn send_ev(app: &AppHandle, action: &str, props: serde_json::Value) {
     std::thread::spawn(move || {
         let mut cmd = Command::new(curl_bin());
         cmd.args([
-            "-s", "-m", "15", "-o", "NUL", "-X", "POST",
+            "-s", "-m", "15", "-o", NULL_DEVICE, "-X", "POST",
             "-H", "Content-Type: application/json",
             "--data-binary", &body,
             "https://disksync.stereosam.ru/ev",
@@ -2286,7 +2466,11 @@ pub fn run() {
             let handle = app.handle().clone();
             // Подтянуть сохранённые настройки в состояние.
             {
-                let loaded = load_settings(&handle);
+                let mut loaded = load_settings(&handle);
+                if cfg!(target_os = "macos") && !settings_file(&handle).exists() {
+                    loaded.telemetry_off = true;
+                    loaded.autostart_set = true;
+                }
                 *handle.state::<AppState>().settings.lock().unwrap_or_else(|e| e.into_inner()) = loaded;
             }
             // Founder-баннер «старичкам»: installed_version пуст (этим билдом ещё не помечались)
@@ -2329,6 +2513,7 @@ pub fn run() {
             // первый же синк не упёрся в LOCK. single-instance гарантирует, что мы
             // единственный экземпляр; живой осиротевший rclone (если есть) файл
             // удалить не даст — это безопасно, разрулит LOCK-ветка do_sync при синке.
+            #[cfg(windows)]
             clear_stale_locks(&handle);
             // Скан выбранной папки на ссылки при старте — чтобы предупреждение
             // увидели и те, кто выбрал папку ДО появления этой проверки.
@@ -2355,17 +2540,12 @@ pub fn run() {
             // Пункт «Обновить» — неактивен, пока апдейт не скачан; подсветится из updater.
             let update_i =
                 MenuItem::with_id(app, "update", "Обновлений нет", false, None::<&str>)?;
-            let menu = Menu::with_items(
-                app,
-                &[
-                    &open_i,
-                    &sync_i,
-                    &pause_i,
-                    &PredefinedMenuItem::separator(app)?,
-                    &update_i,
-                    &quit_i,
-                ],
-            )?;
+            let separator = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&open_i, &sync_i, &pause_i, &separator])?;
+            if !cfg!(target_os = "macos") {
+                menu.append(&update_i)?;
+            }
+            menu.append(&quit_i)?;
             *app.state::<updater::UpdaterState>()
                 .menu_item
                 .lock()
@@ -2373,7 +2553,7 @@ pub fn run() {
             let mut tray = TrayIconBuilder::with_id("main-tray")
                 .tooltip("Stereo Disk Sync")
                 .menu(&menu)
-                .show_menu_on_left_click(false);
+                .show_menu_on_left_click(cfg!(target_os = "macos"));
             // Иконка трея опциональна: не паниковать, если в сборке её нет.
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
@@ -2481,8 +2661,10 @@ pub fn run() {
             }
             // Авто-обновление: при старте — тихо поставить и перезапуститься (в простое
             // синка); во время работы — раз в 30 мин фоново скачать и подсветить трей.
-            updater::spawn_periodic(handle.clone());
-            tauri::async_runtime::spawn(updater::apply_on_start(handle.clone()));
+            if !cfg!(target_os = "macos") {
+                updater::spawn_periodic(handle.clone());
+                tauri::async_runtime::spawn(updater::apply_on_start(handle.clone()));
+            }
             // Фоновый цикл синка — тихо, в отдельном потоке. Синкаем сразу при старте
             // (не ждём минуту), затем раз в интервал. Спим короткими шагами, чтобы
             // быстро реагировать на выход (shutdown-флаг) и не оборвать синк.
@@ -2575,6 +2757,12 @@ pub fn run() {
             updater::check_now,
             updater::apply_update
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building Tauri application")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_main(_app);
+            }
+        });
 }

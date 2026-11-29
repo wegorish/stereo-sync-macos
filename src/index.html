@@ -8,30 +8,98 @@
     <script type="module" src="/main.js" defer></script>
   </head>
   <body>
-    <header>
-      <div class="hrow">
+    <header class="toolbar">
+      <div class="toolbar-inner">
         <div class="brand">
-          <img class="logo" src="/assets/logo.png" alt="STEREO Sync" />
-          <div class="brandtext">
-            <div class="title">STEREO Sync</div>
-          </div>
+          <img class="logo" src="/assets/logo.png" alt="" />
+          <span class="title">STEREO Sync</span>
+          <button id="tier-chip" class="tier-chip" aria-haspopup="dialog" aria-label="Тариф Free. Сравнить тарифы">
+            <span id="tier-label">Free</span><span class="chevron" aria-hidden="true"></span>
+          </button>
         </div>
-        <div class="key-row" id="hdr-key" style="display:none">
-          <span class="kr-key">🔑 <span id="kr-text">токен</span></span>
-          <button id="btn-key" class="link">сменить</button>
-        </div>
-        <span id="hdr-badge" class="badge off"><span class="d"></span>загрузка…</span>
-      </div>
-      <div class="acct-row" id="hdr-acct" style="display:none">
-        <div class="ci">☁</div>
-        <div class="ainfo">
-          <div class="aname" id="acct-name">Яндекс.Диск</div>
-          <div class="aquota muted" id="acct-quota">подключён</div>
-          <div class="qbar"><i id="acct-bar" style="width:0%"></i></div>
-        </div>
-        <button id="btn-logout" class="out">выйти</button>
+        <button class="icon-button" id="btn-profile" popovertarget="profile-popover"
+          aria-label="Профиль и оформление" aria-haspopup="dialog" aria-expanded="false" title="Профиль и оформление">
+          <span class="person-icon" aria-hidden="true"></span>
+        </button>
       </div>
     </header>
+
+    <section id="profile-popover" class="profile-popover" popover aria-labelledby="profile-title" role="dialog">
+      <h2 id="profile-title">Профиль</h2>
+      <div class="profile-group">
+        <h3>Яндекс.Диск</h3>
+        <div id="yandex-connected" class="hidden">
+          <div class="profile-row">
+            <div class="account-identity">
+              <strong id="acct-name"></strong>
+              <p id="acct-login" class="muted small hidden"></p>
+            </div>
+            <button id="btn-logout" class="link danger">Выйти</button>
+          </div>
+          <div id="acct-storage" class="storage hidden">
+            <progress id="acct-bar" max="100" value="0" aria-label="Использовано места на Яндекс.Диске"></progress>
+            <div class="storage-labels">
+              <span id="acct-quota"></span>
+              <strong id="acct-free"></strong>
+            </div>
+          </div>
+          <p id="acct-unavailable" class="muted small">Сведения о хранилище пока недоступны</p>
+        </div>
+        <div id="yandex-disconnected" class="profile-row">
+          <span class="muted small">Диск не подключён</span>
+          <button id="btn-profile-login" class="link">Войти</button>
+        </div>
+        <p id="profile-login-status" class="muted small hidden" role="status"></p>
+      </div>
+      <div class="profile-group">
+        <div class="profile-row">
+          <h3>STEREO Sync</h3>
+          <button id="btn-profile-plan" class="link" aria-haspopup="dialog">Free ›</button>
+        </div>
+        <div class="profile-row profile-actions">
+          <button id="btn-profile-key" class="control-button">Ввести ключ</button>
+          <button id="btn-profile-telegram" class="control-button">Войти через Telegram</button>
+        </div>
+        <p id="profile-key-status" class="muted small hidden"></p>
+        <p id="profile-telegram-status" class="muted small hidden" role="status"></p>
+      </div>
+      <details id="appearance" class="profile-group appearance">
+        <summary><span>Оформление</span><span id="appearance-value" class="muted">Системное</span></summary>
+        <fieldset>
+          <legend>Тема</legend>
+          <div class="segmented">
+            <label><input type="radio" name="theme" value="system" checked /><span>Системная</span></label>
+            <label><input type="radio" name="theme" value="light" /><span>Светлая</span></label>
+            <label><input type="radio" name="theme" value="dark" /><span>Тёмная</span></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Цвет акцента</legend>
+          <div class="swatches">
+              <label title="Синий"><input type="radio" name="accent" value="blue" aria-label="Синий" checked /><span data-accent="blue"></span></label>
+              <label title="Индиго"><input type="radio" name="accent" value="indigo" aria-label="Индиго" /><span data-accent="indigo"></span></label>
+              <label title="Фиолетовый"><input type="radio" name="accent" value="purple" aria-label="Фиолетовый" /><span data-accent="purple"></span></label>
+              <label title="Розовый"><input type="radio" name="accent" value="pink" aria-label="Розовый" /><span data-accent="pink"></span></label>
+              <label title="Красный"><input type="radio" name="accent" value="red" aria-label="Красный" /><span data-accent="red"></span></label>
+              <label title="Оранжевый"><input type="radio" name="accent" value="orange" aria-label="Оранжевый" /><span data-accent="orange"></span></label>
+              <label title="Жёлтый"><input type="radio" name="accent" value="yellow" aria-label="Жёлтый" /><span data-accent="yellow"></span></label>
+              <label title="Зелёный"><input type="radio" name="accent" value="green" aria-label="Зелёный" /><span data-accent="green"></span></label>
+              <label title="Мятный"><input type="radio" name="accent" value="mint" aria-label="Мятный" /><span data-accent="mint"></span></label>
+              <label title="Бирюзовый"><input type="radio" name="accent" value="teal" aria-label="Бирюзовый" /><span data-accent="teal"></span></label>
+              <label title="Голубой"><input type="radio" name="accent" value="cyan" aria-label="Голубой" /><span data-accent="cyan"></span></label>
+              <label title="Коричневый"><input type="radio" name="accent" value="brown" aria-label="Коричневый" /><span data-accent="brown"></span></label>
+              <label title="Серый"><input type="radio" name="accent" value="gray" aria-label="Серый" /><span data-accent="gray"></span></label>
+          </div>
+        </fieldset>
+      </details>
+      <div class="profile-group">
+        <div class="profile-row">
+          <button id="btn-support" class="link">Написать в поддержку</button>
+          <span id="app-version" class="muted small"></span>
+        </div>
+        <p id="diag-msg" class="muted small hidden" role="status"></p>
+      </div>
+    </section>
 
     <!-- Загрузка -->
     <section id="view-loading" class="view">
@@ -70,65 +138,61 @@
       </div>
       <!-- Баннер: идёт первая полная синхронизация всего Диска — долго, не пугаться и не закрывать. -->
       <div id="fullsync-banner" class="info-banner hidden">
-        ⏳ Идёт первая полная синхронизация всего Диска. Это может занять время — файлы качаются папка за папкой. Можно свернуть окно в трей, синк продолжится в фоне.
+        ⏳ Идёт первая полная синхронизация всего Диска. Это может занять время — файлы качаются папка за папкой. Можно закрыть окно, синк продолжится в фоне.
       </div>
-      <div id="card-label-folder" class="sec">📁 Папки синхронизации</div>
-      <div id="folders-list"></div>
-      <button id="btn-add-folder" class="add-folder">➕ Добавить папку</button>
-
-      <!-- «Весь Диск» — сразу под «Добавить папку» (обе про «что синкать», обе Pro) -->
-      <div id="wd-section">
-        <button id="btn-whole-disk" class="btn-dashed">
-          <span class="btn-dashed-icon">💿</span>
-          <span class="btn-dashed-txt">
-            <span class="btn-dashed-title">Синхронизировать весь Яндекс.Диск</span>
-          </span>
-          <span class="btn-dashed-arrow">›</span>
-        </button>
+      <div class="workspace">
+        <section class="folder-column" aria-labelledby="card-label-folder">
+          <div class="section-header">
+            <h1 id="card-label-folder">Папки синхронизации</h1>
+            <button id="btn-add-folder" class="control-button">+ Добавить папку</button>
+          </div>
+          <div id="folders-list"></div>
+          <div id="wd-section">
+            <button id="btn-whole-disk" class="control-button">
+              <span class="btn-dashed-title">Синхронизировать весь Яндекс.Диск</span>
+              <span aria-hidden="true">›</span>
+            </button>
+          </div>
+          <p id="m-links" class="warnbox hidden"></p>
+        </section>
+        <aside class="sync-column" aria-labelledby="sync-heading">
+          <h2 id="sync-heading">Управление</h2>
+          <div class="sync-panel">
+            <div class="sync-action">
+              <button id="btn-sync" class="btn">Синхронизировать сейчас</button>
+            </div>
+              <div class="toggles">
+                <label class="toggle">
+                  <span>Пауза автосинхронизации</span>
+                  <span class="switch"><input type="checkbox" id="t-pause" /><span class="slider"></span></span>
+                </label>
+                <label class="toggle">
+                  <span>Запуск при входе в систему</span>
+                  <span class="switch"><input type="checkbox" id="t-autostart" /><span class="slider"></span></span>
+                </label>
+                <div class="toggle">
+                  <div class="toggle-name"><label for="t-follow-links">Следовать по симлинкам</label> <button id="fl-info" type="button" class="warn-ico" aria-label="О рисках симлинков" title="О рисках симлинков">ⓘ</button></div>
+                  <label class="switch"><input type="checkbox" id="t-follow-links" /><span class="slider"></span></label>
+                </div>
+                <div id="trash-row" class="trash-row hidden">
+                  <span class="trash-lbl">🗑 Корзина симлинков<span id="trash-size" class="muted small"></span></span>
+                  <span class="trash-acts">
+                    <button id="btn-open-trash" class="link">Открыть</button>
+                    <button id="btn-clear-trash" class="link">Очистить</button>
+                  </span>
+                </div>
+              </div>
+          </div>
+        </aside>
       </div>
-
-      <p id="m-links" class="warnbox hidden"></p>
-
-      <div class="wrap">
-        <button id="btn-sync" class="btn">Синхронизировать сейчас</button>
-      </div>
-
-      <div class="toggles">
-        <label class="toggle">
-          <span class="switch"><input type="checkbox" id="t-pause" /><span class="slider"></span></span>
-          <span>Пауза автосинка</span>
-        </label>
-        <label class="toggle">
-          <span class="switch"><input type="checkbox" id="t-autostart" /><span class="slider"></span></span>
-          <span>Запускать при старте Windows</span>
-        </label>
-        <label class="toggle">
-          <span class="switch"><input type="checkbox" id="t-follow-links" /><span class="slider"></span></span>
-          <span>Следовать по ссылкам (симлинки)<span id="fl-info" class="warn-ico" title="Это рискованно — прочитать про симлинки">⚠</span></span>
-        </label>
-        <div id="trash-row" class="trash-row hidden">
-          <span class="trash-lbl">🗑 Корзина симлинков<span id="trash-size" class="muted small"></span></span>
-          <span class="trash-acts">
-            <button id="btn-open-trash" class="link">Открыть</button>
-            <button id="btn-clear-trash" class="link">Очистить</button>
-          </span>
-        </div>
-      </div>
-
-      <div class="support-row">
-        <button id="btn-support" class="btn ghost">✈ Написать в поддержку</button>
-      </div>
-      <p id="diag-msg" class="muted small diag-msg hidden"></p>
     </section>
 
     <footer>
       <button id="foot-brand" class="foot-brand" title="Открыть stereosam.ru">STEREO AI<span class="bdot">.</span></button>
-      <span id="tier-chip" class="tier-chip" title="Тариф"></span>
       <span class="foot-right">
         <span id="upd-text" class="muted small"></span>
         <button id="btn-update" class="update-btn hidden"></button>
-        <button id="btn-checkupd" class="link">проверить обновления</button>
-        <span id="app-version" class="version"></span>
+        <button id="btn-checkupd" class="link">Проверить обновления</button>
       </span>
     </footer>
 
@@ -143,31 +207,39 @@
       </div>
     </div>
 
-    <!-- Диалог тарифа (сравнение Free / Подписка / Pro) -->
-    <div id="tariff-overlay" class="wd-overlay hidden">
-      <div class="wd-dialog">
-        <div class="wd-dialog-title center">Тарифы STEREO Sync</div>
-        <div class="ttl3">
-          <div class="trow thead"><div>Возможности</div><div class="num">Free</div><div class="num c-sub">Подписка</div><div class="num c-pro">★ Pro</div></div>
-          <div class="trow"><div>Папок сразу</div><div class="num">1</div><div class="num">2</div><div class="num c-pro">∞</div></div>
-          <div class="trow"><div>Симлинки</div><div class="dash">—</div><div class="chk">✓</div><div class="chk c-pro">✓</div></div>
-          <div class="trow"><div>Весь Диск</div><div class="dash">—</div><div class="dash">—</div><div class="chk c-pro">✓</div></div>
-          <div class="trow"><div>Файл в облаке</div><div class="num">5 мин</div><div class="num">3 мин</div><div class="num c-pro">1 сек</div></div>
-          <div class="trow price"><div>Цена</div><div class="num">0 ₽</div><div class="num">0 ₽</div><div class="num c-pro">290 ₽<span class="sub">разово</span></div></div>
-        </div>
-        <div class="tbtns">
-          <button id="btn-subscribe" class="btn subbtn">Подписаться</button>
-          <button id="btn-buy" class="btn">Купить Pro</button>
-        </div>
-        <p class="keyhint">Уже есть ключ? <button id="btn-open-key" class="link">→ ввести</button></p>
-        <button id="btn-tariff-close" class="link center">Закрыть</button>
+    <dialog id="tariff-overlay" class="wd-dialog tariff-dialog" aria-labelledby="tariff-title">
+      <h2 id="tariff-title" class="wd-dialog-title center">Тарифы STEREO Sync</h2>
+      <div class="tariff-table">
+        <table aria-labelledby="tariff-title">
+          <thead>
+            <tr>
+              <th scope="col">Возможности</th>
+              <th scope="col" data-plan="free">Free</th>
+              <th scope="col" data-plan="channel">Подписка</th>
+              <th scope="col" data-plan="pro" class="pro-column">★ Pro</th>
+              <th scope="col" data-plan="ultimate">Ultimate</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Папок сразу</th><td>1</td><td>2</td><td class="pro-column">∞</td><td id="ultimate-folders">По лицензии</td></tr>
+            <tr><th scope="row">Симлинки</th><td class="unavailable">—</td><td class="available">✓</td><td class="available pro-column">✓</td><td class="available">✓</td></tr>
+            <tr><th scope="row">Весь Диск</th><td class="unavailable">—</td><td class="unavailable">—</td><td class="available pro-column">✓</td><td class="available">✓</td></tr>
+            <tr><th scope="row">Файл в облаке</th><td>5 мин</td><td>3 мин</td><td class="pro-column">5 сек</td><td>5 сек</td></tr>
+            <tr class="price"><th scope="row">Цена</th><td>0 ₽</td><td>0 ₽</td><td class="pro-column">290 ₽<small>разово</small></td><td>По лицензии</td></tr>
+          </tbody>
+        </table>
       </div>
-    </div>
+      <div class="tariff-actions">
+        <button id="btn-subscribe" class="btn subbtn">Подписаться</button>
+        <button id="btn-buy" class="btn">Купить Pro</button>
+      </div>
+      <p class="keyhint">Уже есть ключ? <button id="btn-open-key" class="link">→ ввести</button></p>
+      <button id="btn-tariff-close" class="link center" autofocus>Закрыть</button>
+    </dialog>
 
     <!-- Диалог «Ключ» (ввод токена — минимум) -->
-    <div id="key-overlay" class="wd-overlay hidden">
-      <div class="wd-dialog">
-        <div class="wd-dialog-title center">🔑 Ключ</div>
+    <dialog id="key-overlay" class="wd-dialog" aria-labelledby="key-title">
+        <h2 id="key-title" class="wd-dialog-title center">Ключ STEREO Sync</h2>
         <p id="kd-current" class="keyhint center hidden">Текущий ключ: <b id="kd-cur-val"></b></p>
         <button id="btn-kd-reset" class="link center hidden">✖ Отвязать</button>
         <button id="btn-kd-bind" class="btn">🔗 Связать с Telegram</button>
@@ -175,15 +247,14 @@
         <button id="btn-kd-manual" class="link center">ввести ключ вручную</button>
         <div id="kd-manual" class="hidden">
           <div class="keyrow">
-            <input id="kd-input" spellcheck="false" placeholder="вставь токен…" />
+            <input id="kd-input" type="password" aria-label="Ключ STEREO Sync" spellcheck="false" autocomplete="off" placeholder="Введите ключ" />
             <button id="btn-kd-apply" class="btn ghost">Применить</button>
           </div>
           <button id="btn-kd-get" class="link center">📲 Получить ключ в боте</button>
         </div>
         <p id="kd-err" class="err hidden center"></p>
         <button id="btn-kd-close" class="link center">Закрыть</button>
-      </div>
-    </div>
+    </dialog>
 
     <!-- Founder-баннер для «старичков» (ранние = Pro за подписку) -->
     <div id="founder-overlay" class="wd-overlay hidden">
@@ -208,7 +279,7 @@
     <div id="wd-overlay" class="wd-overlay hidden">
       <div class="wd-dialog">
         <div class="wd-dialog-title">💿 Синхронизировать весь Диск?</div>
-        <p class="wd-dialog-body">Всё содержимое вашего Яндекс.Диска будет скачано в выбранную папку на ПК. Первый синк может занять несколько часов — не закрывайте приложение.</p>
+        <p class="wd-dialog-body">Всё содержимое вашего Яндекс.Диска будет скачано в выбранную папку на компьютере. Первый синк может занять несколько часов — не закрывайте приложение.</p>
         <div class="wd-stat-row">
           <span class="wd-stat-label">На Яндекс.Диске:</span>
           <span id="wd-size-val" class="wd-stat-val">Подсчёт…</span>

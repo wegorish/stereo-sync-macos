@@ -28,6 +28,8 @@ dist-ssr
 target/
 /src-tauri/target/
 /src-tauri/gen/
+/*.app/
+/STEREO-Sync-macos-*.zip
 
 # Bundled third-party binary (~72 MB) — fetch it with scripts/fetch-rclone.ps1
 /src-tauri/binaries/

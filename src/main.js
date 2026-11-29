@@ -3,46 +3,141 @@ const dialog = window.__TAURI__.dialog;
 const { listen } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
+const isMac = /Macintosh/.test(navigator.userAgent);
+document.documentElement.classList.toggle("macos", isMac);
 let pollTimer = null;
 let cur = {}; // последний AppView (для проверки тарифа в обработчиках кликов)
 
-function openTariff() {
-  $("tariff-overlay").classList.remove("hidden");
-}
+const themes = { system: "Системное", light: "Светлое", dark: "Тёмное" };
+const systemAppearance = window.matchMedia("(prefers-color-scheme: dark)");
+let binding = false;
+let loginPending = false;
+let nativeTheme;
 
-// Отдельное окно ввода токена (минимум: поле + Применить + Получить ключ).
-function openKey() {
-  $("kd-err").classList.add("hidden");
-  $("kd-manual").classList.add("hidden"); // ручной ввод свёрнут по умолчанию
-  $("kd-wait").classList.add("hidden");
-  const hasTok = !!(cur && cur.has_token);
-  if (hasTok) {
-    $("kd-cur-val").textContent = "●●●" + (cur.token_tail || "");
-    $("kd-current").classList.remove("hidden");
-    $("btn-kd-bind").textContent = "✓ Telegram привязан";
-    $("kd-input").placeholder = "вставь новый токен…";
-  } else {
-    $("kd-current").classList.add("hidden");
-    $("btn-kd-bind").textContent = "🔗 Связать с Telegram";
-    $("kd-input").placeholder = "вставь токен…";
+function setAppearance() {
+  const theme = document.querySelector('[name="theme"]:checked').value;
+  const accent = document.querySelector('[name="accent"]:checked').value;
+  document.documentElement.dataset.theme =
+    theme === "system" ? (systemAppearance.matches ? "dark" : "light") : theme;
+  document.documentElement.dataset.accent = accent;
+  $("appearance-value").textContent = themes[theme];
+  if (nativeTheme !== theme) {
+    nativeTheme = theme;
+    window.__TAURI__.window.getCurrentWindow().setTheme(theme === "system" ? null : theme)
+      .catch((error) => console.error("window theme", error));
   }
-  $("btn-kd-reset").classList.toggle("hidden", !hasTok);
-  $("key-overlay").classList.remove("hidden");
 }
 
-// Опрос состояния после «Связать с Telegram» (24-78): rust-поток забирает токен через
-// /claim, а мы обновляем UI, как только has_token появился. ~2 мин, шаг 3с.
-async function bindPoll() {
-  for (let i = 0; i < 40; i++) {
-    await new Promise((r) => setTimeout(r, 3000));
-    await refresh();
-    if (cur && cur.has_token) {
-      $("key-overlay").classList.add("hidden");
-      $("kd-wait").classList.add("hidden");
-      return;
+function restoreAppearance() {
+  for (const name of ["theme", "accent"]) {
+    const controls = Array.from(document.getElementsByName(name));
+    try {
+      const saved = localStorage.getItem(`stereo-sync-${name}`);
+      const selected = controls.find((input) => input.value === saved);
+      if (selected) selected.checked = true;
+    } catch { /* The current selection still works without storage. */ }
+    for (const input of controls) {
+      input.addEventListener("change", () => {
+        setAppearance();
+        try { localStorage.setItem(`stereo-sync-${name}`, input.value); } catch { /* Session only. */ }
+      });
     }
   }
-  $("kd-wait").classList.add("hidden");
+  systemAppearance.addEventListener("change", setAppearance);
+  setAppearance();
+}
+
+function closeProfile() {
+  const profile = $("profile-popover");
+  if (profile.matches(":popover-open")) {
+    profile.hidePopover();
+    $("btn-profile").focus();
+  }
+}
+
+function openTariff() {
+  closeProfile();
+  $("tariff-overlay").showModal();
+}
+
+function openKey(manual = false) {
+  closeProfile();
+  $("kd-err").classList.add("hidden");
+  $("kd-manual").classList.toggle("hidden", !manual);
+  $("kd-wait").classList.toggle("hidden", !binding);
+  $("kd-input").value = "";
+  $("kd-cur-val").textContent = "●●●" + (cur.token_tail || "");
+  $("kd-current").classList.toggle("hidden", !cur.has_token);
+  $("btn-kd-reset").classList.toggle("hidden", !cur.has_token);
+  $("btn-kd-bind").textContent = cur.telegram_linked ? "Telegram подключён" : "Войти через Telegram";
+  $("btn-kd-bind").disabled = binding || !!cur.telegram_linked;
+  if (!$("key-overlay").open) $("key-overlay").showModal();
+  if (manual) $("kd-input").focus();
+}
+
+function showTelegramStatus(message) {
+  for (const id of ["profile-telegram-status", "kd-wait"]) {
+    $(id).textContent = message;
+    $(id).classList.toggle("hidden", !message);
+  }
+}
+
+async function connectTelegram(early = false) {
+  if (binding) return;
+  binding = true;
+  $("btn-kd-bind").disabled = $("btn-profile-telegram").disabled = true;
+  showTelegramStatus("Нажмите «Старт» в боте Telegram.");
+  try {
+    await invoke("bind_telegram", { early });
+    for (let i = 0; i < 40; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await refresh();
+      if (cur.telegram_linked) {
+        showTelegramStatus("");
+        return;
+      }
+    }
+    showTelegramStatus("Привязка пока не подтверждена. Проверьте Telegram и попробуйте снова.");
+  } catch (error) {
+    showTelegramStatus(String(error));
+  } finally {
+    binding = false;
+    $("btn-kd-bind").disabled = $("btn-profile-telegram").disabled = !!cur.telegram_linked;
+  }
+}
+
+function renderProfile(view) {
+  const plan = ["channel", "pro", "ultimate"].includes(view.plan) ? view.plan :
+    view.pro ? "pro" : view.max_folders >= 2 ? "channel" : "free";
+  const label = { free: "Free", channel: "Подписка", pro: "Pro", ultimate: "Ultimate" }[plan];
+  $("tier-label").textContent = label;
+  $("tier-chip").setAttribute("aria-label", `Тариф ${label}. Сравнить тарифы`);
+  $("btn-profile-plan").textContent = `${label} ›`;
+  document.querySelectorAll("#tariff-overlay [data-plan]").forEach((item) => {
+    if (item.dataset.plan === plan) item.setAttribute("aria-current", "true");
+    else item.removeAttribute("aria-current");
+  });
+  $("ultimate-folders").textContent = plan === "ultimate"
+    ? (view.max_folders >= 9999 ? "∞" : String(view.max_folders))
+    : "По лицензии";
+
+  $("app-version").textContent = view.version ? `Версия ${view.version}` : "";
+  $("yandex-connected").classList.toggle("hidden", !view.authed);
+  $("yandex-disconnected").classList.toggle("hidden", !!view.authed);
+  $("acct-name").textContent = view.cloud_display_name || view.cloud_login || "Подключён";
+  $("acct-login").textContent = view.cloud_login || "";
+  $("acct-login").classList.toggle("hidden", !view.cloud_login || !view.cloud_display_name ||
+    view.cloud_login === view.cloud_display_name);
+  $("acct-storage").classList.toggle("hidden", !view.cloud_total);
+  $("acct-unavailable").classList.toggle("hidden", !!view.cloud_total);
+  $("acct-quota").textContent = view.cloud_total ? `Занято ${view.cloud_used} из ${view.cloud_total}` : "";
+  $("acct-free").textContent = view.cloud_free ? `Свободно ${view.cloud_free}` : "";
+  $("acct-bar").value = view.cloud_pct || 0;
+  $("btn-profile-key").textContent = view.has_token ? "Управлять ключом" : "Ввести ключ";
+  $("profile-key-status").classList.toggle("hidden", !view.has_token);
+  $("profile-key-status").textContent = view.has_token ? `Ключ ••••${view.token_tail || ""}` : "";
+  $("btn-profile-telegram").disabled = binding || !!view.telegram_linked;
+  $("btn-profile-telegram").textContent = view.telegram_linked ? "Telegram подключён" : "Войти через Telegram";
 }
 
 function showView(name) {
@@ -55,64 +150,14 @@ function render(view) {
   cur = view;
   // Founder-баннер ранним (показывается один раз при апгрейде; скрыт, пока сервер/сетап не решил).
   $("founder-overlay").classList.toggle("hidden", !view.show_founder);
-  // Версия в футере + строка аккаунта облака (видна только после входа).
-  if (view.version) $("app-version").textContent = "v" + view.version;
-  // Тариф-чип в футере рядом со «STEREO AI» (Free / Pro / Ultimate).
-  const chip = $("tier-chip");
-  if (!view.authed) {
-    chip.style.display = "none";
-  } else {
-    chip.style.display = "";
-    if (view.plan === "ultimate") {
-      chip.textContent = "Ultimate";
-      chip.className = "tier-chip ultimate";
-    } else if (view.pro) {
-      chip.textContent = "Pro";
-      chip.className = "tier-chip pro";
-    } else if (view.plan === "channel" || (view.max_folders || 1) >= 2) {
-      chip.textContent = "Подписка";
-      chip.className = "tier-chip channel";
-    } else {
-      chip.textContent = "Free";
-      chip.className = "tier-chip free";
-    }
-  }
-  // Строка-токен в шапке: «🔑 токен ●●●2457  сменить» / «🔑 ключ  ввести» (стиль Диктатора).
-  $("hdr-key").style.display = view.authed ? "flex" : "none";
-  if (view.authed) {
-    if (view.has_token) {
-      $("kr-text").textContent = "токен ●●●" + (view.token_tail || "");
-      $("btn-key").textContent = "сменить";
-    } else {
-      $("kr-text").textContent = "ключ";
-      $("btn-key").textContent = "ввести";
-    }
-  }
-  $("hdr-acct").style.display = view.authed ? "flex" : "none";
-  if (view.authed) {
-    $("acct-name").textContent = view.cloud_name || "Облако";
-    if (view.cloud_used && view.cloud_total) {
-      $("acct-quota").textContent = `занято ${view.cloud_used} из ${view.cloud_total}`;
-      $("acct-bar").style.width = (view.cloud_pct || 0) + "%";
-      $("acct-bar").parentElement.style.display = "";
-    } else {
-      $("acct-quota").textContent = "подключён";
-      $("acct-bar").parentElement.style.display = "none";
-    }
-  }
-
+  renderProfile(view);
   if (!view.authed) {
     showView("login");
-    $("hdr-badge").style.display = "none";
   } else if (!view.configured) {
     showView("folder");
-    $("hdr-badge").style.display = "none";
   } else {
     showView("main");
     const isFullDisk = view.sync_mode === "full_disk";
-
-    // Верхний бейдж не нужен (тариф — внизу у STEREO AI, статус — у каждой папки).
-    $("hdr-badge").style.display = "none";
 
     renderFolders(view, isFullDisk);
 
@@ -152,9 +197,9 @@ function render(view) {
     // за подписку (бесплатно) — замок Pro не вешаем.
     const needPro = atLimit && !view.pro && (view.max_folders || 1) >= 2;
     addBtn.innerHTML = needPro
-      ? '➕ Добавить папку <span class="pro-tag">🔒 Pro</span>'
-      : "➕ Добавить папку";
-    addBtn.classList.toggle("locked", atLimit);
+      ? '+ Добавить папку <span class="pro-tag">🔒 Pro</span>'
+      : "+ Добавить папку";
+
     // «Весь Диск» = Pro.
     const wdTag = view.pro ? "" : ' <span class="pro-tag">🔒 Pro</span>';
     const wdTitle = document.querySelector("#btn-whole-disk .btn-dashed-title");
@@ -171,9 +216,10 @@ function shortTime(t) {
 
 // Длинный путь -> крошки «…\родитель\папка» (полный — в тултипе). Короткий (<=2 сегмента) — как есть.
 function shortPath(p) {
-  const parts = (p || "").split(/[\\/]/).filter(Boolean);
+  const separator = isMac ? "/" : "\\";
+  const parts = (p || "").split(separator).filter(Boolean);
   if (parts.length <= 2) return p;
-  return "…\\" + parts.slice(-2).join("\\");
+  return "…" + separator + parts.slice(-2).join(separator);
 }
 
 // Отрисовать компактную карточку на каждую папку: крошки пути + действия + мелкий статус.
@@ -227,7 +273,7 @@ function renderFolders(view, isFullDisk) {
       const turnOn = b.dataset.on !== "1"; // сейчас выключен → включаем архив
       const msg = turnOn
         ? "Включить режим «Только выгрузка» (архив)?\n\nФайлы из этой папки уезжают в облако, но если вы удалите или перенесёте их на компьютере — в облаке они ОСТАНУТСЯ. Удобно, чтобы освобождать место на диске.\n\nОбратно из облака на компьютер файлы при этом НЕ скачиваются."
-        : "Вернуть режим «Зеркало» (двусторонний)?\n\nПапка на компьютере и в облаке снова будут одинаковыми: удаление файла на ПК удалит его и в облаке.";
+        : "Вернуть режим «Зеркало» (двусторонний)?\n\nПапка на компьютере и в облаке снова будут одинаковыми: удаление файла на компьютере удалит его и в облаке.";
       const ok = await dialog.ask(msg, {
         title: "STEREO Sync",
         kind: "warning",
@@ -286,18 +332,27 @@ async function refresh() {
 }
 
 async function onLogin() {
+  if (loginPending) return;
+  loginPending = true;
+  const buttons = ["btn-login", "btn-profile-login", "btn-reauth"].map($);
+  buttons.forEach((button) => { button.disabled = true; });
   $("login-err").classList.add("hidden");
   $("login-hint").classList.remove("hidden");
-  $("btn-login").disabled = true;
+  const status = $("profile-login-status");
+  status.textContent = "Подтвердите доступ в браузере.";
+  status.classList.remove("hidden");
   try {
     await invoke("login");
-    await refresh();
+    status.classList.add("hidden");
   } catch (e) {
+    status.textContent = String(e);
     $("login-err").textContent = String(e);
     $("login-err").classList.remove("hidden");
   } finally {
-    $("btn-login").disabled = false;
+    loginPending = false;
+    buttons.forEach((button) => { button.disabled = false; });
     $("login-hint").classList.add("hidden");
+    await refresh();
   }
 }
 
@@ -420,14 +475,15 @@ async function onWholeDiskConfirm() {
 
 window.addEventListener("DOMContentLoaded", () => {
   $("btn-login").addEventListener("click", onLogin);
-  // Баннер «войти заново» при протухшем токене (Fix B) — переиспользуем OAuth-флоу login.
-  $("btn-reauth").addEventListener("click", async () => {
-    const b = $("btn-reauth");
-    b.disabled = true;
-    try { await invoke("login"); } catch (e) { console.error("reauth login failed", e); }
-    b.disabled = false;
-    refresh();
+  restoreAppearance();
+  $("profile-popover").addEventListener("toggle", (event) => {
+    $("btn-profile").setAttribute("aria-expanded", String(event.newState === "open"));
   });
+  $("btn-profile-login").addEventListener("click", onLogin);
+  $("btn-reauth").addEventListener("click", onLogin);
+  $("btn-profile-plan").addEventListener("click", openTariff);
+  $("btn-profile-key").addEventListener("click", () => openKey(!cur.has_token));
+  $("btn-profile-telegram").addEventListener("click", () => connectTelegram());
   $("btn-folder").addEventListener("click", () => onPickFolder("folder-err"));
   $("btn-add-folder").addEventListener("click", async () => {
     const count = (cur.folders || []).length;
@@ -473,6 +529,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("btn-logout").addEventListener("click", async () => {
     try {
       await invoke("logout");
+      $("profile-login-status").classList.add("hidden");
     } catch (e) {
       console.error("logout failed", e);
     }
@@ -480,13 +537,17 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   $("btn-checkupd").addEventListener("click", () => checkUpdate(true));
 
-  // Клик по чипу «Free» в футере → тариф.
-  $("tier-chip").addEventListener("click", () => {
-    if (cur.authed && !cur.pro) openTariff();
-  });
-
-  // «🔑 Ввести ключ» в шапке → окно ввода токена (минимум).
-  $("btn-key").addEventListener("click", () => openKey());
+  $("tier-chip").addEventListener("click", openTariff);
+  for (const id of ["tariff-overlay", "key-overlay"]) {
+    const modal = $(id);
+    modal.addEventListener("click", (event) => {
+      if (event.target !== modal) return;
+      const { left, right, top, bottom } = modal.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+        modal.close();
+      }
+    });
+  }
 
   // Диалог «2-я папка за подписку»
   $("btn-ch-close").addEventListener("click", () => $("channel-overlay").classList.add("hidden"));
@@ -500,7 +561,7 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 
   // Диалог тарифа
-  $("btn-tariff-close").addEventListener("click", () => $("tariff-overlay").classList.add("hidden"));
+  $("btn-tariff-close").addEventListener("click", () => $("tariff-overlay").close());
   $("btn-subscribe").addEventListener("click", () => {
     invoke("open_download", { url: "https://t.me/i_stereo_ai" }).catch((e) => console.error(e));
   });
@@ -510,8 +571,8 @@ window.addEventListener("DOMContentLoaded", () => {
     );
   });
   $("btn-open-key").addEventListener("click", () => {
-    $("tariff-overlay").classList.add("hidden");
-    openKey();
+    $("tariff-overlay").close();
+    openKey(true);
   });
 
   // Founder-баннер: забрать за подписку / купить / позже
@@ -521,9 +582,8 @@ window.addEventListener("DOMContentLoaded", () => {
   };
   $("btn-founder-sub").addEventListener("click", () => {
     // Один клик: привязать (early) -> бот создаст токен+пометит early и предложит подписку.
-    invoke("bind_telegram", { early: true }).catch(() => {});
     founderClose();
-    bindPoll();
+    connectTelegram(true);
   });
   $("btn-founder-buy").addEventListener("click", () => {
     invoke("open_download", { url: "https://t.me/stereo_sync_bot?start=buy" }).catch(() => {});
@@ -532,18 +592,22 @@ window.addEventListener("DOMContentLoaded", () => {
   $("btn-founder-later").addEventListener("click", founderClose);
 
   // Окно «Ключ»: поле + Применить + Получить ключ
-  $("btn-kd-close").addEventListener("click", () => $("key-overlay").classList.add("hidden"));
-  $("btn-kd-manual").addEventListener("click", () => $("kd-manual").classList.toggle("hidden"));
+  $("btn-kd-close").addEventListener("click", () => $("key-overlay").close());
+  $("btn-kd-manual").addEventListener("click", () => {
+    if (!$("kd-manual").classList.toggle("hidden")) $("kd-input").focus();
+  });
+  $("kd-input").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      $("btn-kd-apply").click();
+    }
+  });
   $("btn-kd-reset").addEventListener("click", async () => {
     await invoke("clear_token").catch((e) => console.error(e));
     await refresh();
     openKey();
   });
-  $("btn-kd-bind").addEventListener("click", () => {
-    invoke("bind_telegram", { early: false }).catch((e) => console.error(e));
-    $("kd-wait").classList.remove("hidden");
-    bindPoll();
-  });
+  $("btn-kd-bind").addEventListener("click", () => connectTelegram());
   $("btn-kd-get").addEventListener("click", () => {
     invoke("open_download", { url: "https://t.me/stereo_sync_bot?start=app" }).catch((e) => console.error(e));
   });
@@ -554,7 +618,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (!token) return;
     try {
       await invoke("set_token", { token });
-      $("key-overlay").classList.add("hidden");
+      $("key-overlay").close();
       $("kd-input").value = "";
       await refresh();
     } catch (e) {
@@ -657,5 +721,5 @@ window.addEventListener("DOMContentLoaded", () => {
 
   refresh();
   startPolling();
-  checkUpdate(false);
+  if (!isMac) checkUpdate(false);
 });

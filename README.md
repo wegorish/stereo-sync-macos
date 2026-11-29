@@ -1,5 +1,44 @@
 # STEREO Sync
 
+## Версия для macOS на Apple Silicon
+
+Это предварительная сборка для Mac с чипом Apple на основе открытых исходников
+[STEREO Sync 0.3.5](https://github.com/stereosam/stereo-sync-public/tree/05cd7f606d22c29d3fb657cb5d84a5ed80d77425)
+Сергея Дроздова. Сборка включает светлую и тёмную темы, панель профиля,
+таблицу тарифов и интерфейс для окон разной ширины.
+
+### Установка и подключение Яндекс.Диска
+
+1. Скачайте `STEREO-Sync-macos-arm64.zip` из [релизов GitHub](https://github.com/wegorish/stereo-sync-macos/releases).
+   Распакуйте архив, переместите `STEREO Sync.app` в «Программы» и откройте приложение.
+2. Нажмите **«Войти в Яндекс»**. В открывшемся браузере войдите в свой аккаунт,
+   подтвердите доступ к Яндекс.Диску и вернитесь в STEREO Sync. Отдельный ключ Яндекс.Диска вводить не нужно.
+3. Нажмите **«Выбрать папку»**. Для первой проверки выберите отдельную папку с
+   тестовыми файлами. В обычном режиме она синхронизируется с папкой
+   `StereoDiskSync/<имя папки>` на Яндекс.Диске в обе стороны, включая удаления.
+4. После первой синхронизации проверьте статус папки. В профиле можно увидеть
+   подключённый аккаунт и остаток места. Ключ STEREO Sync и вход через Telegram относятся к тарифу.
+
+Двусторонняя синхронизация проверена локально через WebDAV на Apple Silicon.
+Сквозная проверка с реальным аккаунтом Яндекс.Диска ещё предстоит.
+Сборка подписана локальной подписью (ad hoc) и не нотарифицирована Apple.
+Если macOS покажет предупреждение, сверьте источник загрузки и прочитайте
+[инструкцию Apple](https://support.apple.com/102445). Автообновление в этой сборке отключено.
+
+### Сборка на Mac
+
+Понадобятся Node.js, стабильный Rust и Xcode Command Line Tools.
+
+```sh
+sh scripts/fetch-rclone-macos.sh
+npm ci
+npm run tauri build -- --bundles app --target aarch64-apple-darwin
+```
+
+Пакет будет в `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/`.
+
+## Исходный проект для Windows
+
 STEREO Sync is a Windows desktop app that keeps a local folder two-way synced with Yandex.Disk.
 It is a Tauri 2 (Rust + system webview) GUI over `rclone bisync`: OAuth via PKCE, scheduled
 background sync, system tray, autostart, and signed auto-updates. Yandex made desktop sync a
