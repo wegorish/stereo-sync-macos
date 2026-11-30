@@ -1,43 +1,55 @@
 # STEREO Sync
 
-## Версия для macOS на Apple Silicon
-
-Это предварительная сборка для Mac с чипом Apple на основе открытых исходников
+Версия `0.3.5a-by-wegorish` для Windows x64 и macOS на Apple Silicon на основе
 [STEREO Sync 0.3.5](https://github.com/stereosam/stereo-sync-public/tree/05cd7f606d22c29d3fb657cb5d84a5ed80d77425)
-Сергея Дроздова. Сборка включает светлую и тёмную темы, панель профиля,
-таблицу тарифов и интерфейс для окон разной ширины.
+Сергея Дроздова. Интерфейс на обеих платформах включает темы и цветовые акценты,
+панель профиля, таблицу тарифов с Ultimate и раскладку для широких окон.
 
-### Установка и подключение Яндекс.Диска
+## Установка и подключение Яндекс.Диска
 
-1. Скачайте `STEREO-Sync-macos-arm64.zip` из [релизов GitHub](https://github.com/wegorish/stereo-sync-macos/releases).
-   Распакуйте архив, переместите `STEREO Sync.app` в «Программы» и откройте приложение.
-2. Нажмите **«Войти в Яндекс»**. В открывшемся браузере войдите в свой аккаунт,
-   подтвердите доступ к Яндекс.Диску и вернитесь в STEREO Sync. Отдельный ключ Яндекс.Диска вводить не нужно.
-3. Нажмите **«Выбрать папку»**. Для первой проверки выберите отдельную папку с
-   тестовыми файлами. В обычном режиме она синхронизируется с папкой
-   `StereoDiskSync/<имя папки>` на Яндекс.Диске в обе стороны, включая удаления.
-4. После первой синхронизации проверьте статус папки. В профиле можно увидеть
-   подключённый аккаунт и остаток места. Ключ STEREO Sync и вход через Telegram относятся к тарифу.
+1. Скачайте установщик Windows x64 или архив macOS ARM64 со [страницы релиза](https://github.com/wegorish/stereo-sync-macos/releases/tag/0.3.5a-by-wegorish).
+   На Windows запустите установщик. На Mac распакуйте архив и переместите
+   `STEREO Sync.app` в «Программы».
+2. Нажмите **«Войти в Яндекс»** и подтвердите доступ к Диску в браузере.
+3. Для первой проверки нажмите **«Выбрать папку»** и укажите папку с тестовыми
+   файлами. Двусторонняя синхронизация включает удаления. По умолчанию приложение
+   создаёт папку внутри `StereoDiskSync` на Яндекс.Диске.
+4. Откройте профиль, чтобы увидеть подключённый аккаунт, свободное место и тариф.
+   Вход через Telegram и ключ STEREO Sync относятся к тарифу.
 
-Двусторонняя синхронизация проверена локально через WebDAV на Apple Silicon.
-Сквозная проверка с реальным аккаунтом Яндекс.Диска ещё предстоит.
-Сборка подписана локальной подписью (ad hoc) и не нотарифицирована Apple.
-Если macOS покажет предупреждение, сверьте источник загрузки и прочитайте
-[инструкцию Apple](https://support.apple.com/102445). Автообновление в этой сборке отключено.
+На Windows сборка устанавливается отдельно под именем **STEREO Sync by wegorish**
+и хранит собственные настройки. Для обеих платформ релизы доступны на GitHub,
+автообновление отключено. Установщик Windows без подписи Authenticode,
+пакет macOS подписан локальной подписью (ad hoc).
 
-### Сборка на Mac
+## Сборка
 
-Понадобятся Node.js, стабильный Rust и Xcode Command Line Tools.
+### Windows x64
+
+Понадобятся Node.js, Rust и Visual Studio Build Tools с C++ и Windows SDK.
+
+```powershell
+./scripts/fetch-rclone.ps1
+npm ci
+npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --ci -- --locked
+```
+
+Установщик находится в `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`.
+Процесс **Windows x64 installer** в GitHub Actions собирает установщик и проверяет запуск.
+
+### macOS на Apple Silicon
+
+Понадобятся Node.js, Rust и Xcode Command Line Tools.
 
 ```sh
 sh scripts/fetch-rclone-macos.sh
 npm ci
-npm run tauri build -- --bundles app --target aarch64-apple-darwin
+npm run tauri build -- --target aarch64-apple-darwin --bundles app --ci -- --locked
 ```
 
-Пакет будет в `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/`.
+Пакет находится в `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/`.
 
-## Исходный проект для Windows
+## Документация исходного проекта
 
 STEREO Sync is a Windows desktop app that keeps a local folder two-way synced with Yandex.Disk.
 It is a Tauri 2 (Rust + system webview) GUI over `rclone bisync`: OAuth via PKCE, scheduled

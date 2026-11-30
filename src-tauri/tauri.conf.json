@@ -25,9 +25,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJGN0VFNEJCQUM5MjREOTgKUldTWVRaS3N1K1IrdngrZVhaMmdGZDZDdjY3UU9PNHQwMlFtdTgyU3lXSlg5ZmVmeGNUT1pYNS8K",
-      "endpoints": [
-        "https://disksync.stereosam.ru/latest.json"
-      ],
+      "endpoints": [],
       "windows": {
         "installMode": "passive"
       }
@@ -35,10 +33,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis"
+    ],
     "createUpdaterArtifacts": false,
     "resources": [
-      "binaries/rclone.exe"
+      "binaries/rclone.exe",
+      "binaries/rclone-LICENSE.txt",
+      "../LICENSE"
     ],
     "icon": [
       "icons/32x32.png",
@@ -46,11 +48,6 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ],
-    "windows": {
-      "nsis": {
-        "installerHooks": "installer_hooks.nsh"
-      }
-    }
+    ]
   }
 }

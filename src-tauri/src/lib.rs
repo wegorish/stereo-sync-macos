@@ -23,6 +23,7 @@ use tauri_plugin_opener::OpenerExt;
 // Наше OAuth-приложение Яндекса («Stereo Disk Sync»). CLIENT_ID публичен по дизайну
 // OAuth (его шить в бинарь нормально). CLIENT_SECRET УБРАН: вход идёт по PKCE,
 // секрет на клиенте не нужен (см. 24-17, спайк подтвердил secret-less 08.06.2026).
+const DISPLAY_VERSION: &str = "0.3.5a-by-wegorish";
 const CLIENT_ID: &str = "aeb00998c72a4a078e25bbcc3ca82667";
 const REDIRECT_PORT: u16 = 53682; // loopback-редирект OAuth (совпадает с зарегистрированным в консоли)
 const REMOTE_NAME: &str = "ydisk";
@@ -50,7 +51,7 @@ struct FolderCfg {
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Settings {
     // Легаси-поля (одиночная папка). С мультипапками = зеркало folders[0]; оставлены
-    // для миграции и для функций, читающих одиночный путь (clear_stale_locks/scan_links).
+    // для миграции и для функций, читающих одиночный путь (scan_links).
     local_path: String,
     remote_path: String,
     initialized: bool,
@@ -636,13 +637,10 @@ fn run_rclone(app: &AppHandle, args: &[String]) -> Result<std::process::Output, 
     let mut cmd = Command::new(&bin);
     cmd.arg("--config").arg(&conf);
     cmd.args(args);
-    #[cfg(target_os = "macos")]
-    {
-        let cache = config_dir(app).join("rclone-cache");
-        cmd.arg("--cache-dir").arg(&cache);
-        if args.first().is_some_and(|arg| arg == "bisync") {
-            cmd.arg("--workdir").arg(cache.join("bisync"));
-        }
+    let cache = config_dir(app).join("rclone-cache");
+    cmd.arg("--cache-dir").arg(&cache);
+    if args.first().is_some_and(|arg| arg == "bisync") {
+        cmd.arg("--workdir").arg(cache.join("bisync"));
     }
     #[cfg(windows)]
     {
@@ -651,75 +649,6 @@ fn run_rclone(app: &AppHandle, args: &[String]) -> Result<std::process::Output, 
     }
     cmd.output()
         .map_err(|e| format!("не удалось запустить rclone: {e}"))
-}
-
-// Рабочая папка bisync (где rclone держит листинги-базис и лок-файл .lck). По
-// умолчанию = %LOCALAPPDATA%\rclone\bisync (cache-dir мы не переопределяем).
-#[cfg(windows)]
-fn bisync_workdir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("rclone").join("bisync"))
-}
-
-// Снести ПРОТУХШИЙ лок-файл (.lck) от прерванного запуска. Удаляем ТОЛЬКО наши
-// замки (имя содержит REMOTE_SUBDIR) и ТОЛЬКО .lck — листинги-базис (.lst) НЕ
-// трогаем (их потеря = лишний деструктивный --resync). Если живой процесс ещё
-// держит файл, Windows не даст его удалить — remove_file просто вернёт ошибку,
-// порчи нет. Возвращает, сколько замков снято.
-#[cfg(windows)]
-fn clear_stale_locks(app: &AppHandle) -> usize {
-    let remote_path = {
-        app.state::<AppState>()
-            .settings
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remote_path
-            .clone()
-    };
-    let is_full_disk = remote_path == format!("{REMOTE_NAME}:");
-    let mut n = 0;
-    if let Some(dir) = bisync_workdir() {
-        if let Ok(rd) = fs::read_dir(&dir) {
-            for e in rd.flatten() {
-                let p = e.path();
-                let name = p.file_name().and_then(|x| x.to_str()).unwrap_or("");
-                let is_our_lock = name.ends_with(".lck") && if is_full_disk {
-                    name.contains(REMOTE_NAME) && !name.contains(REMOTE_SUBDIR)
-                } else {
-                    name.contains(REMOTE_SUBDIR)
-                };
-                if is_our_lock && fs::remove_file(&p).is_ok() {
-                    n += 1;
-                }
-            }
-        }
-    }
-    if n > 0 {
-        append_log(app, &format!("снято протухших замков bisync: {n}"));
-    }
-    n
-}
-
-// Убить ОСИРОТЕВШИЙ наш rclone (остался жить после некорректного завершения
-// приложения mid-синк и держит замок). Бьём ТОЛЬКО свой процесс — по сегменту
-// пути конфига (identifier ru.stereosam.disksync) в командной строке; чужой
-// rclone пользователя не трогаем. Best-effort, тихо.
-#[cfg(windows)]
-fn kill_orphan_rclone(app: &AppHandle) {
-    #[cfg(windows)]
-    {
-        let ps = "Get-CimInstance Win32_Process -Filter \"Name='rclone.exe'\" | \
-                  Where-Object { $_.CommandLine -like '*ru.stereosam.disksync*' } | \
-                  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }";
-        let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", ps]);
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        if cmd.output().is_ok() {
-            append_log(app, "очистка осиротевших rclone выполнена");
-        }
-    }
 }
 
 // ---------- настройки ----------
@@ -744,7 +673,7 @@ fn load_settings(app: &AppHandle) -> Settings {
 }
 
 // Синхронизировать легаси-поля (local_path/remote_path/initialized) с folders[0].
-// Их читают clear_stale_locks (детект full_disk по remote_path) и scan_links_bg.
+// Их читает scan_links_bg.
 fn mirror_primary(s: &mut Settings) {
     if let Some(f) = s.folders.first() {
         s.local_path = f.local.clone();
@@ -1016,7 +945,6 @@ fn sync_pair(app: &AppHandle, idx: usize) -> SyncStatus {
         return SyncStatus { ok: false, message: "Папка не выбрана".into(), time: now_str() };
     }
 
-    #[cfg(target_os = "macos")]
     if !Path::new(&local).is_dir() {
         let message = format!("Локальная папка недоступна: {local}");
         append_log(app, &message);
@@ -1142,78 +1070,20 @@ fn sync_pair(app: &AppHandle, idx: usize) -> SyncStatus {
         };
     }
 
-    // Safety abort (изменились/удалились ВСЕ файлы) -> повтор с --force только на этот случай.
+    // Остановить синхронизацию, если rclone обнаружил массовое изменение файлов.
     let safety_abort = stderr.contains("all files were changed")
         || stderr.contains("all files were deleted")
         || stderr.contains("Safety abort");
-    #[cfg(target_os = "macos")]
     if safety_abort {
         let message = "Синхронизация остановлена из-за массового изменения файлов.";
         append_log(app, message);
         return SyncStatus { ok: false, message: message.into(), time: now_str() };
     }
-    #[cfg(not(target_os = "macos"))]
-    if safety_abort {
-        append_log(app, &format!("bisync: SAFETY_ABORT, exit={} -> повтор с --force", out.status.code().unwrap_or(-1)));
-        let mut fargs = args.clone();
-        fargs.push("--force".into());
-        return match run_rclone(app, &fargs) {
-            Ok(o2) if o2.status.success() => {
-                if !initialized {
-                    mark_initialized(app, idx);
-                }
-                let e2 = String::from_utf8_lossy(&o2.stderr);
-                let stats = summarize_stats(&e2).map(|s| format!(" [{s}]")).unwrap_or_default();
-                append_log(app, &format!("--- sync done OK (--force){stats} ---"));
-                SyncStatus { ok: true, message: "Синхронизировано".into(), time: now_str() }
-            }
-            Ok(o2) => {
-                let e2 = String::from_utf8_lossy(&o2.stderr).to_string();
-                append_log(app, &format!("force FAILED [reason={}, exit={}]: {}", classify_error(&e2), o2.status.code().unwrap_or(-1), error_detail(&e2)));
-                SyncStatus { ok: false, message: friendly_err(&e2), time: now_str() }
-            }
-            Err(e) => {
-                append_log(app, &format!("force spawn ERROR: {e}"));
-                SyncStatus { ok: false, message: e, time: now_str() }
-            }
-        };
-    }
-
-    // Занят/протух замок -> снять наш осиротевший rclone + .lck, повтор 1 раз.
-    #[cfg(target_os = "macos")]
     if classify_error(&stderr) == "LOCK" {
         let message = "Предыдущая синхронизация ещё держит блокировку. Повторите позже.";
         append_log(app, message);
         return SyncStatus { ok: false, message: message.into(), time: now_str() };
     }
-    #[cfg(windows)]
-    if classify_error(&stderr) == "LOCK" {
-        append_log(app, &format!("bisync LOCK, exit={} -> очистка замка и повтор", out.status.code().unwrap_or(-1)));
-        kill_orphan_rclone(app);
-        clear_stale_locks(app);
-        std::thread::sleep(Duration::from_millis(600));
-        return match run_rclone(app, &args) {
-            Ok(o2) if o2.status.success() => {
-                if !initialized {
-                    mark_initialized(app, idx);
-                }
-                let e2 = String::from_utf8_lossy(&o2.stderr);
-                let stats = summarize_stats(&e2).map(|s| format!(" [{s}]")).unwrap_or_default();
-                append_log(app, &format!("--- sync done OK (после очистки замка){stats} ---"));
-                SyncStatus { ok: true, message: "Синхронизировано".into(), time: now_str() }
-            }
-            Ok(o2) => {
-                let e2 = String::from_utf8_lossy(&o2.stderr).to_string();
-                append_log(app, &format!("LOCK retry FAILED [reason={}, exit={}]: {}", classify_error(&e2), o2.status.code().unwrap_or(-1), error_detail(&e2)));
-                SyncStatus { ok: false, message: friendly_err(&e2), time: now_str() }
-            }
-            Err(e) => {
-                append_log(app, &format!("LOCK retry spawn ERROR: {e}"));
-                SyncStatus { ok: false, message: e, time: now_str() }
-            }
-        };
-    }
-
     // --resync деструктивен -> ТОЛЬКО когда rclone сам сообщил про отсутствие базиса.
     let needs_resync = !args.iter().any(|a| a == "--resync")
         && (stderr.contains("--resync")
@@ -1469,7 +1339,7 @@ fn app_view(app: AppHandle) -> AppView {
         last,
         sync_mode: s.sync_mode,
         links_warn,
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: DISPLAY_VERSION.to_string(),
         cloud_display_name: cloud.user.display_name.unwrap_or_default(),
         cloud_login: cloud.user.login.unwrap_or_default(),
         cloud_used: cloud.used.map(bytes_to_human).unwrap_or_default(),
@@ -2072,70 +1942,6 @@ fn logout(app: AppHandle) {
 
 // ---------- проверка обновлений (лёгкая, без авто-установки) ----------
 
-#[derive(Serialize, Default)]
-struct UpdateInfo {
-    current: String,
-    latest: String,
-    update_available: bool,
-    url: String,
-    notes: String,
-    error: String, // непусто = проверить не удалось (нет сети/сервер недоступен)
-}
-
-// "x.y.z" -> (x, y, z). Нечисловые хвосты/мусор -> 0, чтобы сравнение не падало.
-fn parse_ver(v: &str) -> (u32, u32, u32) {
-    let mut it = v.trim().trim_start_matches('v').split('.').map(|p| {
-        p.chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect::<String>()
-            .parse::<u32>()
-            .unwrap_or(0)
-    });
-    (
-        it.next().unwrap_or(0),
-        it.next().unwrap_or(0),
-        it.next().unwrap_or(0),
-    )
-}
-
-// Спросить у нашего сервера последнюю версию и сравнить со своей. Скачивание/
-// установку НЕ делаем (нет инфраструктуры подписи апдейтов) — только статус +
-// ссылка на установщик. Любой сбой сети возвращаем как .error (не паникуем).
-#[tauri::command]
-fn check_update() -> UpdateInfo {
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let mut info = UpdateInfo {
-        current: current.clone(),
-        url: "https://disksync.stereosam.ru/".into(),
-        ..Default::default()
-    };
-    let body = match http_get("https://disksync.stereosam.ru/version.json") {
-        Ok(b) => b,
-        Err(e) => {
-            info.error = format!("не удалось проверить ({e})");
-            return info;
-        }
-    };
-    let v: serde_json::Value = match serde_json::from_str(&body) {
-        Ok(v) => v,
-        Err(_) => {
-            info.error = "ответ сервера обновлений нечитаем".into();
-            return info;
-        }
-    };
-    info.latest = v.get("version").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    if let Some(u) = v.get("url").and_then(|x| x.as_str()) {
-        info.url = u.to_string();
-    }
-    info.notes = v.get("notes").and_then(|x| x.as_str()).unwrap_or("").to_string();
-    if info.latest.is_empty() {
-        info.error = "сервер обновлений не вернул версию".into();
-        return info;
-    }
-    info.update_available = parse_ver(&info.latest) > parse_ver(&current);
-    info
-}
-
 // Открыть произвольный URL во внешнем браузере (для кнопки «Скачать обновление»).
 #[tauri::command]
 fn open_download(app: AppHandle, url: String) -> Result<(), String> {
@@ -2218,7 +2024,7 @@ fn collect_diagnostics(app: AppHandle) -> Result<String, String> {
          initialized: {init} | paused: {paused}\n\
          (токен НЕ включён — здесь только журнал)\n\n\
          ===== sync.log =====\n{log}\n",
-        ver = env!("CARGO_PKG_VERSION"),
+        ver = DISPLAY_VERSION,
         rclone = rclone_version(&app),
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
@@ -2467,7 +2273,7 @@ pub fn run() {
             // Подтянуть сохранённые настройки в состояние.
             {
                 let mut loaded = load_settings(&handle);
-                if cfg!(target_os = "macos") && !settings_file(&handle).exists() {
+                if !settings_file(&handle).exists() {
                     loaded.telemetry_off = true;
                     loaded.autostart_set = true;
                 }
@@ -2503,23 +2309,16 @@ pub fn run() {
                 &handle,
                 &format!(
                     "=== STEREO Sync v{} запущен | {} | OS {} {} ===",
-                    env!("CARGO_PKG_VERSION"),
+                    DISPLAY_VERSION,
                     rclone_version(&handle),
                     std::env::consts::OS,
                     std::env::consts::ARCH
                 ),
             );
-            // Снять протухший замок bisync от прерванного прошлого запуска, чтобы
-            // первый же синк не упёрся в LOCK. single-instance гарантирует, что мы
-            // единственный экземпляр; живой осиротевший rclone (если есть) файл
-            // удалить не даст — это безопасно, разрулит LOCK-ветка do_sync при синке.
-            #[cfg(windows)]
-            clear_stale_locks(&handle);
             // Скан выбранной папки на ссылки при старте — чтобы предупреждение
             // увидели и те, кто выбрал папку ДО появления этой проверки.
             scan_links_bg(&handle);
-            // Автозапуск включён по умолчанию (один раз при первом старте): иначе юзер
-            // закроет окно, ребутнётся — синк не поднимется. Ручное выключение уважается.
+            // Сохранить поведение старых настроек до появления флага autostart_set.
             {
                 let st = handle.state::<AppState>();
                 let need = !st.settings.lock().unwrap_or_else(|e| e.into_inner()).autostart_set;
@@ -2542,7 +2341,11 @@ pub fn run() {
                 MenuItem::with_id(app, "update", "Обновлений нет", false, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&open_i, &sync_i, &pause_i, &separator])?;
-            if !cfg!(target_os = "macos") {
+            let updates_enabled = app.config().plugins.0.get("updater")
+                .and_then(|config| config.get("endpoints"))
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|endpoints| !endpoints.is_empty());
+            if updates_enabled {
                 menu.append(&update_i)?;
             }
             menu.append(&quit_i)?;
@@ -2661,7 +2464,7 @@ pub fn run() {
             }
             // Авто-обновление: при старте — тихо поставить и перезапуститься (в простое
             // синка); во время работы — раз в 30 мин фоново скачать и подсветить трей.
-            if !cfg!(target_os = "macos") {
+            if updates_enabled {
                 updater::spawn_periodic(handle.clone());
                 tauri::async_runtime::spawn(updater::apply_on_start(handle.clone()));
             }
@@ -2749,7 +2552,6 @@ pub fn run() {
             clear_token,
             send_diagnostics,
             collect_diagnostics,
-            check_update,
             open_download,
             get_disk_size,
             whole_disk_info,

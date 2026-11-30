@@ -221,13 +221,6 @@ footer {
 .foot-brand img { width: 16px; height: 16px; border-radius: 5px; }
 .foot-brand:hover { color: var(--acc); }
 .bdot { color: var(--acc); }
-.foot-right { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
-.update-btn {
-  background: var(--ok); color: #fff; border: none; border-radius: 7px;
-  padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
-}
-.update-btn:hover { filter: brightness(1.1); }
-
 /* ── диалог «весь диск» ── */
 .wd-overlay {
   position: fixed; inset: 0; background: var(--scrim);
@@ -326,7 +319,6 @@ footer {
 .switch input:focus-visible + .slider { outline: 2px solid var(--acc); outline-offset: 3px; }
 .warn-ico { border: 0; background: none; color: var(--warn); }
 .trash-row { margin: 6px 0 0; flex-wrap: wrap; }
-.macos .foot-right { display: none; }
 
 /* Profile */
 .profile-popover {

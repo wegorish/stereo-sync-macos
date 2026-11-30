@@ -1,6 +1,5 @@
 const { invoke } = window.__TAURI__.core;
 const dialog = window.__TAURI__.dialog;
-const { listen } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
 const isMac = /Macintosh/.test(navigator.userAgent);
@@ -385,43 +384,6 @@ async function onSyncNow() {
 }
 
 // Лёгкая проверка обновлений: спрашиваем сервер, показываем статус/кнопку.
-// manual=true — пользователь нажал кнопку (показываем «Проверка…» и ошибки);
-// автозапуск (manual=false) молчит при сбое сети, чтобы не мозолить глаза.
-async function checkUpdate(manual) {
-  const txt = $("upd-text");
-  if (manual) txt.textContent = "Проверка обновлений…";
-  try {
-    const r = await invoke("check_now");
-    if (r === "ready") {
-      showUpdateReady(currentReadyVersion);
-    } else if (typeof r === "string" && r.startsWith("downloading:")) {
-      txt.textContent = `Найдено обновление ${r.slice(12)} — скачиваю…`;
-    } else if (manual) {
-      // r === "last"
-      txt.textContent = "У вас последняя версия";
-    }
-  } catch (e) {
-    console.error("check_now failed", e);
-    if (manual) txt.textContent = "Не удалось проверить обновления";
-  }
-}
-
-// Обновление скачано в фон и готово к установке: показываем кнопку → apply_update
-// (тихая установка + перезапуск). То же событие подсвечивает пункт в трее.
-let currentReadyVersion = "";
-function showUpdateReady(version) {
-  currentReadyVersion = version || currentReadyVersion;
-  const txt = $("upd-text");
-  const btn = $("btn-update");
-  const recheck = $("btn-checkupd");
-  txt.textContent = `Скачано обновление ${currentReadyVersion} — готово к установке`;
-  recheck.classList.add("hidden");
-  btn.textContent = "⬆ Обновить и перезапустить";
-  btn.classList.remove("hidden");
-  btn.onclick = () =>
-    invoke("apply_update").catch((e) => console.error("apply_update failed", e));
-}
-
 // ---------- весь диск ----------
 
 async function onWholeDiskOpen() {
@@ -535,7 +497,6 @@ window.addEventListener("DOMContentLoaded", () => {
     }
     await refresh();
   });
-  $("btn-checkupd").addEventListener("click", () => checkUpdate(true));
 
   $("tier-chip").addEventListener("click", openTariff);
   for (const id of ["tariff-overlay", "key-overlay"]) {
@@ -716,10 +677,7 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // Апдейт скачался в фон (периодическая проверка/старт) → показать кнопку установки.
-  listen("update_ready", (e) => showUpdateReady(e.payload));
 
   refresh();
   startPolling();
-  if (!isMac) checkUpdate(false);
 });

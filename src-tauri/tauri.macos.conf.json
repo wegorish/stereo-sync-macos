@@ -1,12 +1,16 @@
 {
   "bundle": {
-    "targets": ["app"],
-    "icon": ["icons/macos-32.png", "icons/macos.icns"],
-    "resources": ["binaries/rclone", "binaries/rclone-LICENSE.txt", "../LICENSE"]
-  },
-  "plugins": {
-    "updater": {
-      "endpoints": []
-    }
+    "targets": [
+      "app"
+    ],
+    "icon": [
+      "icons/macos-32.png",
+      "icons/macos.icns"
+    ],
+    "resources": [
+      "binaries/rclone",
+      "binaries/rclone-LICENSE.txt",
+      "../LICENSE"
+    ]
   }
 }
